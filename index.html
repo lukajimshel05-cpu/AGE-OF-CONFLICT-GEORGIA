@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chess</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #203d5b 0%, #101d30 60%, #080e18 100%);
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    /* LOBBY */
+    #lobby { width: 360px; max-width: 92%; }
+    .panel {
+      padding: 36px 28px;
+      text-align: center;
+      background: rgba(8, 17, 30, 0.96);
+      border: 1px solid #395879;
+      border-radius: 14px;
+      box-shadow: 0 15px 55px rgba(0,0,0,0.6);
+    }
+    .logo { font-size: 56px; line-height: 1; }
+    .panel h1 {
+      margin: 10px 0 28px;
+      font-size: 30px;
+      letter-spacing: 4px;
+      color: #e7f1ff;
+    }
+    .panel h2 {
+      margin: 0 0 22px;
+      font-size: 16px;
+      letter-spacing: 3px;
+      color: #a9c9e9;
+    }
+    .menu-btn {
+      display: block;
+      width: 100%;
+      padding: 16px;
+      margin-bottom: 14px;
+      border: none;
+      border-radius: 8px;
+      color: white;
+      font-size: 15px;
+      font-weight: bold;
+      letter-spacing: 2px;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .menu-btn:hover:not(:disabled) { transform: translateY(-2px); }
+    .green { background: linear-gradient(135deg, #3cb25a, #258a41); }
+    .green:hover:not(:disabled) { background: linear-gradient(135deg, #4cc76a, #2e9e4f); }
+    .orange { background: linear-gradient(135deg, #e0a030, #b87a14); }
+    .orange:hover { background: linear-gradient(135deg, #f0b444, #c98a1e); }
+    .red { background: linear-gradient(135deg, #d9453d, #a82b25); }
+    .red:hover { background: linear-gradient(135deg, #ec574f, #bb352e); }
+    .gray { background: #303c4c; border: 1px solid #596a7c; }
+    .gray:hover { background: #3d4c60; }
+    .soon {
+      background: #1d2938;
+      border: 1px dashed #4a6079;
+      color: #7d92a9;
+      cursor: not-allowed;
+    }
+    .soon small {
+      display: block;
+      margin-top: 4px;
+      font-size: 10px;
+      letter-spacing: 3px;
+      color: #ffd45c;
+    }
+
+    /* GAME */
+    #game {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    #status { min-height: 22px; font-weight: bold; }
+    #board {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      width: min(92vw, 480px);
+      border: 3px solid #3a6a9a;
+    }
+    .sq {
+      aspect-ratio: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      user-select: none;
+      font-size: 36px;
+    }
+    .light { background: #f0f4fc; }
+    .dark { background: #4b8be8; }
+    .sq img {
+      width: 88%;
+      height: 88%;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    .sel { background: #f7e26b !important; }
+    .hint { background-image: radial-gradient(circle, rgba(0,0,0,.3) 20%, transparent 22%); }
+    .hint.cap { background-image: none; box-shadow: inset 0 0 0 4px rgba(220,60,60,.7); }
+    .controls { display: flex; gap: 10px; }
+    .small-btn {
+      padding: 10px 18px;
+      border: 1px solid #527ba0;
+      border-radius: 6px;
+      background: #244d73;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .small-btn:hover { background: #326d9d; }
+  </style>
+</head>
+<body>
+
+  <div id="lobby">
+    <div class="panel">
+      <div class="logo">♟</div>
+      <h1>CHESS</h1>
+
+      <div id="mainMenu">
+        <button id="btnBot" class="menu-btn green">PLAY WITH BOT</button>
+        <button id="btnPlayer" class="menu-btn soon" disabled>
+          PLAY WITH PLAYER
+          <small>COMING SOON</small>
+        </button>
+      </div>
+
+      <div id="diffMenu" style="display:none">
+        <h2>SELECT DIFFICULTY</h2>
+        <button id="btnEasy" class="menu-btn green">EASY</button>
+        <button id="btnMedium" class="menu-btn orange">MEDIUM</button>
+        <button id="btnHard" class="menu-btn red">HARD</button>
+        <button id="btnBack" class="menu-btn gray">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="game">
+    <div id="status"></div>
+    <div id="board"></div>
+    <div class="controls">
+      <button id="reset" class="small-btn">ახალი თამაში</button>
+      <button id="menu" class="small-btn">მენიუ</button>
+    </div>
+  </div>
+
+  <script>
+    window.onerror = function (msg, src, line) {
+      var s = document.getElementById("status");
+      if (s) s.textContent = "შეცდომა: " + msg + " (ხაზი " + line + ")";
+    };
+
+    var GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+    var VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 1000 };
+
+    function pieceUrl(p) {
+      var color = p === p.toUpperCase() ? "l" : "d";
+      return "https://commons.wikimedia.org/wiki/Special:FilePath/Chess_" +
+        p.toLowerCase() + color + "t45.svg";
+    }
+
+    var START = [
+      "rnbqkbnr", "pppppppp", "........", "........",
+      "........", "........", "PPPPPPPP", "RNBQKBNR"
+    ];
+
+    var board, whiteTurn, selected, moves, over, winner;
+    var difficulty = "easy";
+    var busy = false;
+    var botTimer = null;
+
+    var boardEl = document.getElementById("board");
+    var statusEl = document.getElementById("status");
+    var lobbyEl = document.getElementById("lobby");
+    var gameEl = document.getElementById("game");
+    var mainMenuEl = document.getElementById("mainMenu");
+    var diffMenuEl = document.getElementById("diffMenu");
+
+    function isWhite(p) { return p !== "." && p === p.toUpperCase(); }
+    function inside(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+    function copyBoard(bd) { return bd.map(function (row) { return row.slice(); }); }
+
+    /* ---------- LOBBY ---------- */
+
+    function showMain() {
+      mainMenuEl.style.display = "block";
+      diffMenuEl.style.display = "none";
+    }
+
+    function showDifficulty() {
+      mainMenuEl.style.display = "none";
+      diffMenuEl.style.display = "block";
+    }
+
+    function startGame(level) {
+      difficulty = level;
+      lobbyEl.style.display = "none";
+      gameEl.style.display = "flex";
+      newGame();
+    }
+
+    function showLobby() {
+      clearTimeout(botTimer);
+      busy = false;
+      gameEl.style.display = "none";
+      lobbyEl.style.display = "block";
+      showMain();
+    }
+
+    /* ---------- GAME LOGIC ---------- */
+
+    function newGame() {
+      clearTimeout(botTimer);
+      busy = false;
+      board = START.map(function (row) { return row.split(""); });
+      whiteTurn = true;
+      selected = null;
+      moves = [];
+      over = false;
+      winner = null;
+      render();
+    }
+
+    function getMoves(bd, r, c) {
+      var p = bd[r][c];
+      var white = isWhite(p);
+      var t = p.toLowerCase();
+      var out = [];
+
+      function empty(rr, cc) { return bd[rr][cc] === "."; }
+      function enemy(rr, cc) { return !empty(rr, cc) && isWhite(bd[rr][cc]) !== white; }
+
+      function slide(dirs) {
+        dirs.forEach(function (d) {
+          var rr = r + d[0], cc = c + d[1];
+          while (inside(rr, cc)) {
+            if (empty(rr, cc)) out.push([rr, cc]);
+            else { if (enemy(rr, cc)) out.push([rr, cc]); break; }
+            rr += d[0]; cc += d[1];
+          }
+        });
+      }
+
+      function step(dirs) {
+        dirs.forEach(function (d) {
+          var rr = r + d[0], cc = c + d[1];
+          if (inside(rr, cc) && (empty(rr, cc) || enemy(rr, cc))) out.push([rr, cc]);
+        });
+      }
+
+      var straight = [[1,0],[-1,0],[0,1],[0,-1]];
+      var diagonal = [[1,1],[1,-1],[-1,1],[-1,-1]];
+
+      if (t === "p") {
+        var dir = white ? -1 : 1;
+        var startRow = white ? 6 : 1;
+        if (inside(r + dir, c) && empty(r + dir, c)) {
+          out.push([r + dir, c]);
+          if (r === startRow && empty(r + 2 * dir, c)) out.push([r + 2 * dir, c]);
+        }
+        [-1, 1].forEach(function (dc) {
+          if (inside(r + dir, c + dc) && enemy(r + dir, c + dc)) out.push([r + dir, c + dc]);
+        });
+      }
+      if (t === "r") slide(straight);
+      if (t === "b") slide(diagonal);
+      if (t === "q") slide(straight.concat(diagonal));
+      if (t === "n") step([[2,1],[2,-1],[-2,1],[-2,-1],[1,2],[1,-2],[-1,2],[-1,-2]]);
+      if (t === "k") step(straight.concat(diagonal));
+      return out;
+    }
+
+    function applyMove(bd, sr, sc, r, c) {
+      var captured = bd[r][c];
+      var piece = bd[sr][sc];
+      if (piece.toLowerCase() === "p" && (r === 0 || r === 7)) {
+        piece = isWhite(piece) ? "Q" : "q";
+      }
+      bd[r][c] = piece;
+      bd[sr][sc] = ".";
+      return captured;
+    }
+
+    function finishMove(captured) {
+      selected = null;
+      moves = [];
+      if (captured.toLowerCase() === "k") {
+        over = true;
+        winner = whiteTurn ? "white" : "black";
+      } else {
+        whiteTurn = !whiteTurn;
+      }
+    }
+
+    function isMove(r, c) {
+      return moves.some(function (m) { return m[0] === r && m[1] === c; });
+    }
+
+    function onSquare(r, c) {
+      if (over || busy || !whiteTurn) return;
+
+      if (selected && isMove(r, c)) {
+        var captured = applyMove(board, selected[0], selected[1], r, c);
+        finishMove(captured);
+      } else if (board[r][c] !== "." && isWhite(board[r][c]) === true) {
+        selected = [r, c];
+        moves = getMoves(board, r, c);
+      } else {
+        selected = null;
+        moves = [];
+      }
+      render();
+
+      if (!over && !whiteTurn) scheduleBot();
+    }
+
+    /* ---------- BOT ---------- */
+
+    function allMoves(bd, white) {
+      var list = [];
+      for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+          var p = bd[r][c];
+          if (p !== "." && isWhite(p) === white) {
+            getMoves(bd, r, c).forEach(function (m) {
+              var target = bd[m[0]][m[1]];
+              list.push({
+                sr: r, sc: c, r: m[0], c: m[1],
+                v: target === "." ? 0 : VAL[target.toLowerCase()]
+              });
+            });
+          }
+        }
+      }
+      list.sort(function (a, b) { return b.v - a.v; });
+      return list;
+    }
+
+    function evaluate(bd) {
+      var score = 0;
+      for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+          var p = bd[r][c];
+          if (p === ".") continue;
+          var t = p.toLowerCase();
+          var white = isWhite(p);
+          var val = VAL[t];
+          if (t === "k") val = 0;
+
+          var center = 3.5 - (Math.abs(r - 3.5) + Math.abs(c - 3.5)) / 2;
+          var bonus = 0;
+          if (t === "n" || t === "b" || t === "q") bonus = 0.04 * center;
+          if (t === "p") {
+            var advance = white ? (6 - r) : (r - 1);
+            bonus = 0.05 * advance + 0.02 * center;
+          }
+          if (white) score -= val + bonus;
+          else score += val + bonus;
+        }
+      }
+      return score;
+    }
+
+    // ბოტი = შავი (maximizing), მოთამაშე = თეთრი
+    function minimax(bd, depth, alpha, beta, maximizing) {
+      if (depth === 0) return evaluate(bd);
+      var ms = allMoves(bd, !maximizing);
+      if (ms.length === 0) return evaluate(bd);
+
+      var best, i, nb, cap, val;
+      if (maximizing) {
+        best = -Infinity;
+        for (i = 0; i < ms.length; i++) {
+          nb = copyBoard(bd);
+          cap = applyMove(nb, ms[i].sr, ms[i].sc, ms[i].r, ms[i].c);
+          val = cap.toLowerCase() === "k" ? 100000 + depth : minimax(nb, depth - 1, alpha, beta, false);
+          if (val > best) best = val;
+          if (best > alpha) alpha = best;
+          if (beta <= alpha) break;
+        }
+      } else {
+        best = Infinity;
+        for (i = 0; i < ms.length; i++) {
+          nb = copyBoard(bd);
+          cap = applyMove(nb, ms[i].sr, ms[i].sc, ms[i].r, ms[i].c);
+          val = cap.toLowerCase() === "k" ? -100000 - depth : minimax(nb, depth - 1, alpha, beta, true);
+          if (val < best) best = val;
+          if (best < beta) beta = best;
+          if (beta <= alpha) break;
+        }
+      }
+      return best;
+    }
+
+    function pickBotMove() {
+      var list = allMoves(board, false);
+      if (list.length === 0) return null;
+
+      if (difficulty === "easy") {
+        var caps = list.filter(function (m) { return m.v > 0; });
+        if (caps.length && Math.random() < 0.35) {
+          return caps[Math.floor(Math.random() * caps.length)];
+        }
+        return list[Math.floor(Math.random() * list.length)];
+      }
+
+      var depth = difficulty === "hard" ? 3 : 2;
+      var best = null;
+      var bestScore = -Infinity;
+
+      list.forEach(function (m) {
+        var nb = copyBoard(board);
+        var cap = applyMove(nb, m.sr, m.sc, m.r, m.c);
+        var score = cap.toLowerCase() === "k"
+          ? 100000
+          : minimax(nb, depth - 1, -Infinity, Infinity, false);
+        score += Math.random() * 0.05;
+        if (score > bestScore) {
+          bestScore = score;
+          best = m;
+        }
+      });
+      return best;
+    }
+
+    function scheduleBot() {
+      busy = true;
+      render();
+      botTimer = setTimeout(function () {
+        var m = pickBotMove();
+        if (m === null) {
+          over = true;
+          winner = "white";
+        } else {
+          var captured = applyMove(board, m.sr, m.sc, m.r, m.c);
+          finishMove(captured);
+        }
+        busy = false;
+        render();
+      }, 500);
+    }
+
+    /* ---------- RENDER ---------- */
+
+    function makeSquare(r, c) {
+      var sq = document.createElement("div");
+      sq.className = "sq " + ((r + c) % 2 === 0 ? "light" : "dark");
+      if (selected && selected[0] === r && selected[1] === c) sq.classList.add("sel");
+      if (isMove(r, c)) sq.classList.add("hint");
+
+      var p = board[r][c];
+      if (p !== ".") {
+        var img = document.createElement("img");
+        img.src = pieceUrl(p);
+        img.alt = p;
+        img.draggable = false;
+        img.onerror = function () {
+          sq.textContent = GLYPH[p.toLowerCase()] + "\uFE0E";
+          sq.style.color = isWhite(p) ? "#fff" : "#111";
+        };
+        sq.appendChild(img);
+        if (sq.classList.contains("hint")) sq.classList.add("cap");
+      }
+      sq.addEventListener("click", function () { onSquare(r, c); });
+      return sq;
+    }
+
+    function render() {
+      boardEl.innerHTML = "";
+      for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+          boardEl.appendChild(makeSquare(r, c));
+        }
+      }
+
+      var level = difficulty.toUpperCase();
+      var text;
+      if (over) {
+        text = winner === "white" ? "შენ მოიგე! 🎉" : "ბოტმა მოგიგო 🤖";
+      } else {
+        text = whiteTurn ? "შენი სვლა (" + level + ")" : "ბოტი ფიქრობს...";
+      }
+      statusEl.textContent = text;
+    }
+
+    document.getElementById("btnBot").addEventListener("click", showDifficulty);
+    document.getElementById("btnEasy").addEventListener("click", function () { startGame("easy"); });
+    document.getElementById("btnMedium").addEventListener("click", function () { startGame("medium"); });
+    document.getElementById("btnHard").addEventListener("click", function () { startGame("hard"); });
+    document.getElementById("btnBack").addEventListener("click", showMain);
+    document.getElementById("reset").addEventListener("click", newGame);
+    document.getElementById("menu").addEventListener("click", showLobby);
+  </script>
+</body>
+</html>
