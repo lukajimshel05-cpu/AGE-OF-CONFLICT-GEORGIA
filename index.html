@@ -1,9 +1,13 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AGE OF CONFLICT · GEORGIA</title>
+
+  <!-- CSS DESIGN -->
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
 
@@ -23,6 +27,7 @@
     <div id="mapBox">
       <canvas id="map"></canvas>
       <div id="tip" class="hidden"></div>
+
       <div id="overlay" class="hidden">
         <div id="ovTitle"></div>
         <div id="ovText"></div>
@@ -33,6 +38,7 @@
     <aside id="side">
       <h3>COUNTRIES</h3>
       <div id="list"></div>
+
       <h3>LOG</h3>
       <div id="log"></div>
     </aside>
@@ -40,8 +46,10 @@
 
   <div id="bar">
     <div id="msg">Choose your country: click any region on the map</div>
+
     <div id="btns" class="hidden">
       <button id="btnRecruit" class="b green">RECRUIT +10 (20💰)</button>
+
       <label class="selbox">ATTACK WITH
         <select id="commit">
           <option value="0.15">15%</option>
@@ -50,11 +58,15 @@
           <option value="1">ALL</option>
         </select>
       </label>
+
       <button id="btnEnd" class="b blue">END TURN ▶</button>
       <button id="btnRestart" class="b gray">NEW GAME</button>
     </div>
   </div>
 </div>
+
+<!-- GAME SCRIPT -->
+<script src="./script.js"></script>
 
 </body>
 </html>
