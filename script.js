@@ -387,6 +387,24 @@ function hasNeighbor(i, k) {
   return false;
 }
 
+// Returns every country that shares at least one border with country k.
+// This lets the player target ANY land cell belonging to a neighboring country.
+function adjacentCountriesTo(k) {
+  var result = {};
+
+  for (var i = 0; i < land.length; i++) {
+    if (!land[i] || owner[i] !== k) continue;
+
+    var n = nbrs(i);
+    for (var j = 0; j < n.length; j++) {
+      var ni = n[j];
+      if (land[ni] && owner[ni] !== k) result[owner[ni]] = true;
+    }
+  }
+
+  return result;
+}
+
 function defStr(t) {
   var D = countries[owner[t]];
   var s = D.army / Math.max(1, D.cells) * 1.6 + 4;
@@ -957,6 +975,7 @@ function drawBase() {
   g.fillRect(0, 0, base.width, base.height);
 
   var attackable = (phase === "play" && !over);
+  var attackableCountries = attackable ? adjacentCountriesTo(me) : {};
   var i, r, c;
 
   for (i = 0; i < land.length; i++) {
@@ -968,7 +987,7 @@ function drawBase() {
     g.fillStyle = countries[owner[i]].color;
     g.fillRect(c * CELL, r * CELL, CELL, CELL);
 
-    if (attackable && owner[i] !== me && hasNeighbor(i, me)) {
+    if (attackable && owner[i] !== me && attackableCountries[owner[i]]) {
       g.fillStyle = "rgba(255,255,255,0.20)";
       g.fillRect(c * CELL, r * CELL, CELL, CELL);
     }
@@ -1435,8 +1454,9 @@ cv.addEventListener("click", function (e) {
     return;
   }
 
-  if (!hasNeighbor(i, me)) {
-    setMsg("Target must border your territory.");
+  var adjacentCountries = adjacentCountriesTo(me);
+  if (!adjacentCountries[owner[i]]) {
+    setMsg("You can only attack a country that borders your territory.");
     return;
   }
 
@@ -1445,8 +1465,8 @@ cv.addEventListener("click", function (e) {
 
 /* ---------- ღილაკები ---------- */
 
-el("btnRecruit").addEventListener("click", function () {
-  if (phase !== "play" || over) return;
+function recruitTroops() {
+  if (phase !== "play" || over || me < 0) return;
 
   var A = countries[me];
 
@@ -1459,8 +1479,29 @@ el("btnRecruit").addEventListener("click", function () {
   A.army += 10;
 
   setMsg("Recruited 10 troops.");
-
   updateUI();
+}
+
+// Mouse button and keyboard shortcut (1) use the same recruit function.
+el("btnRecruit").addEventListener("click", recruitTroops);
+
+document.addEventListener("keydown", function (e) {
+  var tag = e.target && e.target.tagName
+    ? e.target.tagName.toLowerCase()
+    : "";
+
+  if (
+    tag === "input" ||
+    tag === "textarea" ||
+    tag === "select" ||
+    (e.target && e.target.isContentEditable) ||
+    e.repeat
+  ) return;
+
+  if (e.code === "Digit1" || e.code === "Numpad1" || e.key === "1") {
+    e.preventDefault();
+    recruitTroops();
+  }
 });
 
 // END TURN ღილაკი აღარ გამოიყენება
@@ -1468,6 +1509,173 @@ el("btnEnd").style.display = "none";
 
 el("btnRestart").addEventListener("click", resetGame);
 el("btnAgain").addEventListener("click", resetGame);
+
+
+
+/* ---------- LOBBY / MAIN MENU ---------- */
+
+/* Lobby is created here so you do not need to change your HTML. */
+(function createLobby() {
+  var style = document.createElement("style");
+  style.textContent = `
+    #lobbyScreen {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background:
+        radial-gradient(ellipse at 50% 25%, rgba(43,112,174,.30), transparent 55%),
+        linear-gradient(135deg, rgba(5,12,24,.98), rgba(11,32,55,.98));
+    }
+    #lobbyScreen.hidden { display: none !important; }
+    #lobbyCard {
+      width: min(520px, 100%);
+      padding: 42px 30px;
+      text-align: center;
+      background: rgba(10,22,38,.94);
+      border: 1px solid rgba(120,170,220,.35);
+      border-radius: 22px;
+      box-shadow: 0 25px 80px rgba(0,0,0,.55);
+    }
+    #lobbyTitle {
+      margin: 0;
+      font-size: clamp(25px, 5vw, 38px);
+      font-weight: 900;
+      letter-spacing: 3px;
+      line-height: 1.2;
+    }
+    #lobbyTitle span { color: #ffd45c; }
+    #lobbySubtitle {
+      margin: 12px 0 30px;
+      color: #9fc4ea;
+      font-size: 12px;
+      letter-spacing: 3px;
+    }
+    .lobbyAction {
+      display: block;
+      width: 100%;
+      max-width: 300px;
+      margin: 12px auto;
+      padding: 15px 20px;
+      border: 0;
+      border-radius: 11px;
+      color: white;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      cursor: pointer;
+      background: linear-gradient(135deg,#3b8fe0,#1f5fa8);
+      box-shadow: 0 7px 18px rgba(0,0,0,.35);
+      transition: transform .15s, filter .15s;
+    }
+    .lobbyAction:hover { transform: translateY(-2px); filter: brightness(1.12); }
+    .lobbyAction.primary { background: linear-gradient(135deg,#43c466,#1f8a3d); }
+    #lobbySettings {
+      margin-top: 22px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(120,170,220,.2);
+    }
+    #lobbySettings h2 { margin: 0 0 18px; font-size: 20px; letter-spacing: 2px; }
+    #lobbySettings label { display:block; margin: 12px 0; color:#9fc4ea; font-size:12px; letter-spacing:1px; }
+    #lobbySettings select {
+      display:block;
+      width:100%;
+      max-width:260px;
+      margin:9px auto 18px;
+      padding:11px;
+      color:#fff;
+      background:#16314f;
+      border:1px solid rgba(120,170,220,.4);
+      border-radius:8px;
+    }
+    #btnLobby { margin-left: 4px; }
+    @media(max-width:600px) {
+      #lobbyCard { padding:32px 18px; }
+      #lobbySubtitle { letter-spacing:1.5px; }
+    }
+  `;
+  document.head.appendChild(style);
+
+  var screen = document.createElement("div");
+  screen.id = "lobbyScreen";
+  screen.innerHTML = `
+    <div id="lobbyCard">
+      <div id="lobbyMain">
+        <h1 id="lobbyTitle">AGE OF CONFLICT <span>· GEORGIA</span></h1>
+        <div id="lobbySubtitle">CONQUER GEORGIA • BUILD YOUR EMPIRE</div>
+        <button type="button" class="lobbyAction primary" id="btnPlay">PLAY</button>
+        <button type="button" class="lobbyAction" id="btnSettings">SETTINGS</button>
+      </div>
+      <div id="lobbySettings" class="hidden">
+        <h2>SETTINGS</h2>
+        <label for="autoSpeed">AUTOMATIC TURN SPEED</label>
+        <select id="autoSpeed">
+          <option value="500">FAST — 0.5 seconds</option>
+          <option value="1000">NORMAL — 1 second</option>
+          <option value="2000">SLOW — 2 seconds</option>
+        </select>
+        <button type="button" class="lobbyAction" id="btnSettingsBack">BACK</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(screen);
+
+  var lobbyButton = document.createElement("button");
+  lobbyButton.type = "button";
+  lobbyButton.id = "btnLobby";
+  lobbyButton.className = "b gray";
+  lobbyButton.textContent = "LOBBY";
+  el("btns").appendChild(lobbyButton);
+
+  /* The game opens in the lobby. */
+  screen.classList.remove("hidden");
+})();
+
+function openLobby() {
+  stopAutoTurns();
+  el("lobbyScreen").classList.remove("hidden");
+  el("lobbyMain").classList.remove("hidden");
+  el("lobbySettings").classList.add("hidden");
+}
+
+function closeLobby() {
+  el("lobbyScreen").classList.add("hidden");
+  if (phase === "pick") {
+    setMsg("Choose your country: click any region on the map");
+  } else if (phase === "play" && me >= 0 && countries[me]) {
+    setMsg("You rule " + countries[me].name + ". Turns happen automatically.");
+  }
+  render();
+}
+
+function showLobbySettings() {
+  el("lobbyMain").classList.add("hidden");
+  el("lobbySettings").classList.remove("hidden");
+}
+
+function hideLobbySettings() {
+  el("lobbySettings").classList.add("hidden");
+  el("lobbyMain").classList.remove("hidden");
+}
+
+el("btnPlay").addEventListener("click", closeLobby);
+el("btnSettings").addEventListener("click", showLobbySettings);
+el("btnSettingsBack").addEventListener("click", hideLobbySettings);
+el("btnLobby").addEventListener("click", function () {
+  stopAutoTurns();
+  resetGame();
+  openLobby();
+});
+el("autoSpeed").addEventListener("change", function () {
+  var speed = parseInt(this.value, 10);
+  if (speed === 500 || speed === 1000 || speed === 2000) {
+    AUTO_TURN_SPEED = speed;
+  }
+});
+
 
 setMsg("Loading the map of Georgia...");
 loadMap(0);
