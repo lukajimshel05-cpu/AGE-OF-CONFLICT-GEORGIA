@@ -9,6 +9,7 @@ var SHORT = {
   "Racha-Lechkhumi-Kvemo Svaneti": "Racha",
   "Ajaria": "Adjara"
 };
+
 var COLORS = {
   "Abkhazia": "#d9454f",
   "Ajaria": "#f08fc0",
@@ -23,8 +24,39 @@ var COLORS = {
   "Samtskhe-Javakheti": "#59b96b",
   "Shida Kartli": "#b5733f"
 };
-var PALETTE = ["#d9454f", "#4a90e2", "#59b96b", "#d4a53a", "#a35bb8", "#3fb3a6", "#e08a3c", "#7a8fa6", "#c8c23a", "#f08fc0", "#ff7a59", "#b5733f"];
+
+var PALETTE = [
+  "#d9454f", "#4a90e2", "#59b96b", "#d4a53a",
+  "#a35bb8", "#3fb3a6", "#e08a3c", "#7a8fa6",
+  "#c8c23a", "#f08fc0", "#ff7a59", "#b5733f"
+];
+
 var KX = Math.cos(42.3 * Math.PI / 180);
+
+/* ---------- REGIONAL GDP ---------- */
+
+// Regional GDP in billions of GEL.
+var GDP_2024 = {
+  "Tbilisi": 42.98,
+  "Ajaria": 7.52,
+  "Adjara": 7.52,
+  "Guria": 1.36,
+  "Samegrelo-Zemo Svaneti": 4.44,
+  "Imereti": 6.27,
+  "Kakheti": 4.04,
+  "Mtskheta-Mtianeti": 2.22,
+  "Racha-Lechkhumi-Kvemo Svaneti": 0.48,
+  "Samtskhe-Javakheti": 2.49,
+  "Kvemo Kartli": 5.78,
+  "Shida Kartli": 3.41
+};
+
+var cellGDP = [];
+
+/* ---------- GAME DIFFICULTY ---------- */
+
+// 0.5 = HARD, 1.0 = NORMAL, 2.0 = EASY
+var GAME_DIFFICULTY = 1.0;
 
 var cv = document.getElementById("map");
 var ctx = cv.getContext("2d");
@@ -105,6 +137,7 @@ function zoomAt(x, y, amount) {
 
 function canvasPoint(e) {
   var rect = cv.getBoundingClientRect();
+
   return {
     x: (e.clientX - rect.left) * cv.width / rect.width,
     y: (e.clientY - rect.top) * cv.height / rect.height
@@ -114,6 +147,13 @@ function canvasPoint(e) {
 cv.addEventListener("wheel", function (e) {
   e.preventDefault();
 
+  // Shift + mouse wheel changes recruitment amount.
+  if (e.shiftKey) {
+    changeRecruitAmount(e.deltaY < 0 ? RECRUIT_STEP : -RECRUIT_STEP);
+    return;
+  }
+
+  // Normal mouse wheel zooms the map.
   var p = canvasPoint(e);
   var amount = e.deltaY < 0 ? 1.15 : 1 / 1.15;
 
@@ -157,12 +197,28 @@ var attacks = [];
 var flashes = [];
 var animOn = false, lastTick = 0;
 
-function el(id) { return document.getElementById(id); }
-function setMsg(t) { el("msg").textContent = t; }
-function markDirty() { dirty = true; }
-function fmt(n) { return Math.floor(n).toLocaleString("en-US"); }
+function el(id) {
+  return document.getElementById(id);
+}
 
-/* ---------- რუკის ჩატვირთვა ---------- */
+function setMsg(t) {
+  el("msg").textContent = t;
+}
+
+function markDirty() {
+  dirty = true;
+}
+
+function fmt(n) {
+  return Math.floor(n).toLocaleString("en-US");
+}
+
+function formatGDP(country) {
+  if (!country.gdpKnown) return "N/A";
+  return country.gdp.toFixed(2) + "B ₾";
+}
+
+/* ---------- MAP LOADING ---------- */
 
 function loadMap(i) {
   if (i >= MAP_URLS.length) {
@@ -179,10 +235,12 @@ function loadMap(i) {
       geoData = d;
       resetGame();
     })
-    .catch(function () { loadMap(i + 1); });
+    .catch(function () {
+      loadMap(i + 1);
+    });
 }
 
-/* ---------- რუკის აგება ---------- */
+/* ---------- MAP BUILDING ---------- */
 
 function inRings(x, y, rings) {
   var inside = false;
@@ -191,9 +249,13 @@ function inRings(x, y, rings) {
     var ring = rings[a];
 
     for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      var xi = ring[i][0], yi = ring[i][1];
+      var xj = ring[j][0], yj = ring[j][1];
 
-      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) {
+      if (
+        ((yi > y) !== (yj > y)) &&
+        (x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+      ) {
         inside = !inside;
       }
     }
@@ -208,10 +270,14 @@ function ringsOf(geom) {
   if (!geom) return out;
 
   if (geom.type === "Polygon") {
-    geom.coordinates.forEach(function (r) { out.push(r); });
+    geom.coordinates.forEach(function (r) {
+      out.push(r);
+    });
   } else if (geom.type === "MultiPolygon") {
     geom.coordinates.forEach(function (p) {
-      p.forEach(function (r) { out.push(r); });
+      p.forEach(function (r) {
+        out.push(r);
+      });
     });
   }
 
@@ -219,7 +285,8 @@ function ringsOf(geom) {
 }
 
 function buildMap() {
-  var rawMinX = 1e18, rawMaxX = -1e18, rawMinY = 1e18, rawMaxY = -1e18;
+  var rawMinX = 1e18, rawMaxX = -1e18;
+  var rawMinY = 1e18, rawMaxY = -1e18;
 
   geoData.features.forEach(function (f) {
     ringsOf(f.geometry).forEach(function (ring) {
@@ -232,7 +299,13 @@ function buildMap() {
     });
   });
 
-  var LL = (rawMinX >= -180 && rawMaxX <= 180 && rawMinY >= -90 && rawMaxY <= 90 && (rawMaxX - rawMinX) < 30);
+  var LL = (
+    rawMinX >= -180 &&
+    rawMaxX <= 180 &&
+    rawMinY >= -90 &&
+    rawMaxY <= 90 &&
+    (rawMaxX - rawMinX) < 30
+  );
 
   var feats = [];
 
@@ -241,10 +314,13 @@ function buildMap() {
     if (!rings.length) return;
 
     var pr = rings.map(function (ring) {
-      return ring.map(function (p) { return [LL ? p[0] * KX : p[0], p[1]]; });
+      return ring.map(function (p) {
+        return [LL ? p[0] * KX : p[0], p[1]];
+      });
     });
 
-    var bx0 = 1e18, bx1 = -1e18, by0 = 1e18, by1 = -1e18;
+    var bx0 = 1e18, bx1 = -1e18;
+    var by0 = 1e18, by1 = -1e18;
 
     pr.forEach(function (ring) {
       ring.forEach(function (p) {
@@ -258,11 +334,16 @@ function buildMap() {
     feats.push({
       k: feats.length,
       name: (f.properties && f.properties.name) || ("Region " + (feats.length + 1)),
-      rings: pr, x0: bx0, x1: bx1, y0: by0, y1: by1
+      rings: pr,
+      x0: bx0,
+      x1: bx1,
+      y0: by0,
+      y1: by1
     });
   });
 
-  var gMinX = 1e18, gMaxX = -1e18, gMinY = 1e18, gMaxY = -1e18;
+  var gMinX = 1e18, gMaxX = -1e18;
+  var gMinY = 1e18, gMaxY = -1e18;
 
   feats.forEach(function (f) {
     if (f.x0 < gMinX) gMinX = f.x0;
@@ -272,11 +353,14 @@ function buildMap() {
   });
 
   var dx = (gMaxX - gMinX) / COLS;
+
   ROWS = Math.max(1, Math.round((gMaxY - gMinY) / dx));
+
   var dy = (gMaxY - gMinY) / ROWS;
 
   cv.width = COLS * CELL;
   cv.height = ROWS * CELL;
+
   base.width = cv.width;
   base.height = cv.height;
 
@@ -297,7 +381,10 @@ function buildMap() {
       for (var k = 0; k < feats.length; k++) {
         var f = feats[k];
 
-        if (x < f.x0 || x > f.x1 || y < f.y0 || y > f.y1) continue;
+        if (
+          x < f.x0 || x > f.x1 ||
+          y < f.y0 || y > f.y1
+        ) continue;
 
         if (inRings(x, y, f.rings)) {
           land[i] = true;
@@ -308,11 +395,20 @@ function buildMap() {
     }
   }
 
+  // Create countries and assign GDP.
   countries = feats.map(function (f, k) {
+    var hasGDP = typeof GDP_2024[f.name] === "number";
+
     return {
       name: SHORT[f.name] || f.name,
       color: COLORS[f.name] || PALETTE[k % PALETTE.length],
-      cap: -1, cells: 0, army: 0, gold: 40, alive: true,
+      cap: -1,
+      cells: 0,
+      army: 0,
+      gold: 40,
+      alive: true,
+      gdp: hasGDP ? GDP_2024[f.name] : 0,
+      gdpKnown: hasGDP,
       aggr: 0.55 + Math.random() * 0.45
     };
   });
@@ -323,7 +419,9 @@ function buildMap() {
     if (!land[j]) continue;
 
     var o = owner[j];
+
     countries[o].cells++;
+
     sx[o] = (sx[o] || 0) + (j % COLS);
     sy[o] = (sy[o] || 0) + Math.floor(j / COLS);
   }
@@ -334,8 +432,11 @@ function buildMap() {
       return;
     }
 
-    var cx = sx[k] / ct.cells, cy = sy[k] / ct.cells;
-    var best = -1, bd = 1e18;
+    var cx = sx[k] / ct.cells;
+    var cy = sy[k] / ct.cells;
+
+    var best = -1;
+    var bd = 1e18;
 
     for (var m = 0; m < land.length; m++) {
       if (!land[m] || owner[m] !== k) continue;
@@ -357,6 +458,19 @@ function buildMap() {
     ct.army = Math.round(80 + ct.cells * 0.4);
   });
 
+  // Give every map cell its share of the original region GDP.
+  cellGDP = [];
+
+  for (var q = 0; q < land.length; q++) {
+    if (!land[q]) continue;
+
+    var originalCountry = countries[owner[q]];
+
+    cellGDP[q] = originalCountry.gdpKnown && originalCountry.cells > 0
+      ? originalCountry.gdp / originalCountry.cells
+      : 0;
+  }
+
   attacks = [];
   flashes = [];
 
@@ -364,10 +478,12 @@ function buildMap() {
   markDirty();
 }
 
-/* ---------- დამხმარე ფუნქციები ---------- */
+/* ---------- HELPER FUNCTIONS ---------- */
 
 function nbrs(i) {
-  var r = Math.floor(i / COLS), c = i % COLS, out = [];
+  var r = Math.floor(i / COLS);
+  var c = i % COLS;
+  var out = [];
 
   if (r > 0) out.push(i - COLS);
   if (r < ROWS - 1) out.push(i + COLS);
@@ -387,8 +503,6 @@ function hasNeighbor(i, k) {
   return false;
 }
 
-// Returns every country that shares at least one border with country k.
-// This lets the player target ANY land cell belonging to a neighboring country.
 function adjacentCountriesTo(k) {
   var result = {};
 
@@ -396,9 +510,13 @@ function adjacentCountriesTo(k) {
     if (!land[i] || owner[i] !== k) continue;
 
     var n = nbrs(i);
+
     for (var j = 0; j < n.length; j++) {
       var ni = n[j];
-      if (land[ni] && owner[ni] !== k) result[owner[ni]] = true;
+
+      if (land[ni] && owner[ni] !== k) {
+        result[owner[ni]] = true;
+      }
     }
   }
 
@@ -420,27 +538,49 @@ function movesFor(k) {
 
 function addLog(text) {
   logLines.unshift(text);
-  if (logLines.length > 40) logLines.pop();
+
+  if (logLines.length > 40) {
+    logLines.pop();
+  }
 }
 
-/* ---------- დაპყრობა ---------- */
+/* ---------- CONQUEST ---------- */
 
 function conquer(a, t, ds) {
-  var A = countries[a], D = countries[owner[t]];
+  var A = countries[a];
+  var D = countries[owner[t]];
+
   var res = { cap: false, elim: false };
 
   D.army = Math.max(0, D.army - Math.round(ds * 0.5));
+
+  // Transfer captured cell GDP to the new owner.
+  var transferredGDP = cellGDP[t] || 0;
+
+  if (transferredGDP > 0) {
+    D.gdp = Math.max(0, D.gdp - transferredGDP);
+    A.gdp += transferredGDP;
+    A.gdpKnown = true;
+  }
+
   owner[t] = a;
+
   A.cells++;
   D.cells--;
 
-  flashes.push({ i: t, t: performance.now() });
+  flashes.push({
+    i: t,
+    t: performance.now()
+  });
+
   markDirty();
 
   if (isCap[t]) {
     res.cap = true;
+
     D.army = Math.floor(D.army * 0.7);
     A.gold += 30;
+
     addLog("🏰 " + A.name + " captured the capital of " + D.name);
   }
 
@@ -448,14 +588,17 @@ function conquer(a, t, ds) {
     D.alive = false;
     D.army = 0;
     D.gold = 0;
+    D.gdp = 0;
+
     res.elim = true;
+
     addLog("☠ " + D.name + " was eliminated by " + A.name);
   }
 
   return res;
 }
 
-/* ---------- მოთამაშის შეტევა ---------- */
+/* ---------- PLAYER ATTACK ---------- */
 
 function computeFront(a) {
   var list = [];
@@ -464,8 +607,11 @@ function computeFront(a) {
     if (!land[i] || owner[i] !== a.def) continue;
     if (!hasNeighbor(i, a.att)) continue;
 
-    var r = Math.floor(i / COLS), c = i % COLS;
-    var dr = r - a.fr, dc = c - a.fc;
+    var r = Math.floor(i / COLS);
+    var c = i % COLS;
+
+    var dr = r - a.fr;
+    var dc = c - a.fc;
 
     list.push({
       i: i,
@@ -473,7 +619,9 @@ function computeFront(a) {
     });
   }
 
-  list.sort(function (x, y) { return x.d - y.d; });
+  list.sort(function (x, y) {
+    return x.d - y.d;
+  });
 
   return list;
 }
@@ -482,9 +630,11 @@ function updateVisuals(a, front) {
   a.front = front.slice(0, 90);
 
   var n = Math.min(25, a.front.length);
+
   if (!n) return;
 
-  var tx = 0, ty = 0, bx = 0, by = 0, bn = 0;
+  var tx = 0, ty = 0;
+  var bx = 0, by = 0, bn = 0;
 
   for (var k = 0; k < n; k++) {
     var i = a.front[k].i;
@@ -517,23 +667,34 @@ function updateVisuals(a, front) {
 
 function dropAttack(a) {
   var idx = attacks.indexOf(a);
-  if (idx >= 0) attacks.splice(idx, 1);
+
+  if (idx >= 0) {
+    attacks.splice(idx, 1);
+  }
 }
 
 function endAttack(a) {
   var A = countries[a.att];
 
   A.army += Math.floor(a.pool);
+
   dropAttack(a);
 
   if (a.gained > 0) {
-    addLog("⚔ " + (a.att === me ? "You" : A.name) +
-      " took " + a.gained + " cells from " + countries[a.def].name);
+    addLog(
+      "⚔ " +
+      (a.att === me ? "You" : A.name) +
+      " took " + a.gained +
+      " cells from " + countries[a.def].name
+    );
   }
 
   if (a.att === me) {
-    setMsg("Attack finished: captured " + a.gained + " cells of " +
-      countries[a.def].name + ". " + Math.floor(a.pool) + " troops returned.");
+    setMsg(
+      "Attack finished: captured " + a.gained +
+      " cells of " + countries[a.def].name +
+      ". " + Math.floor(a.pool) + " troops returned."
+    );
   }
 
   checkEnd();
@@ -585,7 +746,10 @@ function stepAttack(a, burst) {
     n++;
 
     if (res.cap && a.att === me) {
-      setMsg("🏰 You captured the capital of " + countries[a.def].name + "!");
+      setMsg(
+        "🏰 You captured the capital of " +
+        countries[a.def].name + "!"
+      );
     }
 
     if (res.elim) break;
@@ -601,7 +765,9 @@ function finishAttacksNow() {
 
   while (attacks.length && guard++ < 3000) {
     for (var i = attacks.length - 1; i >= 0; i--) {
-      if (attacks[i]) stepAttack(attacks[i], 60);
+      if (attacks[i]) {
+        stepAttack(attacks[i], 60);
+      }
     }
   }
 }
@@ -616,6 +782,7 @@ function playerAttack(idx) {
 
   var frac = parseFloat(el("commit").value);
   var commit = Math.max(1, Math.floor(A.army * frac));
+
   var defI = owner[idx];
   var D = countries[defI];
   var ds = defStr(idx);
@@ -624,26 +791,38 @@ function playerAttack(idx) {
     A.army = Math.max(0, A.army - Math.round(commit * 0.5));
     D.army = Math.max(0, D.army - Math.round(commit * 0.25));
 
-    flashes.push({ i: idx, t: performance.now(), c: "255,70,70" });
+    flashes.push({
+      i: idx,
+      t: performance.now(),
+      c: "255,70,70"
+    });
 
     moves--;
 
-    setMsg("❌ Failed: " + commit + " troops vs defence " +
-      Math.round(ds) + ". Send more!");
+    setMsg(
+      "❌ Failed: " + commit +
+      " troops vs defence " + Math.round(ds) +
+      ". Send more!"
+    );
 
     updateUI();
     ensureAnim();
+
     return;
   }
 
   A.army -= commit;
   moves--;
 
-  var fr = Math.floor(idx / COLS), fc = idx % COLS;
+  var fr = Math.floor(idx / COLS);
+  var fc = idx % COLS;
+
   var existing = null;
 
   attacks.forEach(function (x) {
-    if (x.att === me && x.def === defI) existing = x;
+    if (x.att === me && x.def === defI) {
+      existing = x;
+    }
   });
 
   if (existing) {
@@ -667,7 +846,10 @@ function playerAttack(idx) {
     updateVisuals(a, computeFront(a));
   }
 
-  setMsg("⚔ Attack launched on " + D.name + " with " + commit + " troops!");
+  setMsg(
+    "⚔ Attack launched on " + D.name +
+    " with " + commit + " troops!"
+  );
 
   updateUI();
   ensureAnim();
@@ -689,6 +871,7 @@ function aiAttack(a, t, commit) {
     A.army = Math.max(0, A.army - cost);
 
     var res = conquer(a, t, ds);
+
     res.win = true;
 
     return res;
@@ -697,7 +880,11 @@ function aiAttack(a, t, commit) {
   A.army = Math.max(0, A.army - Math.round(commit * 0.5));
   D.army = Math.max(0, D.army - Math.round(commit * 0.25));
 
-  return { win: false, cap: false, elim: false };
+  return {
+    win: false,
+    cap: false,
+    elim: false
+  };
 }
 
 function aiTurn(k) {
@@ -705,11 +892,17 @@ function aiTurn(k) {
 
   if (C.gold >= 20) {
     var n = Math.floor(C.gold / 20);
+
     C.army += n * 10;
     C.gold -= n * 20;
   }
 
-  var mv = Math.ceil(movesFor(k) * C.aggr);
+  // Lower difficulty value means stronger AI.
+  // 0.5 = twice as many moves, 1.0 = normal, 2.0 = half as many.
+  var mv = Math.ceil(
+    movesFor(k) * C.aggr / GAME_DIFFICULTY
+  );
+
   var cand = [];
 
   for (var i = 0; i < land.length; i++) {
@@ -727,7 +920,8 @@ function aiTurn(k) {
   var taken = {};
 
   for (var m = 0; m < mv && cand.length > 0; m++) {
-    var best = -1, bs = 1e9;
+    var best = -1;
+    var bs = 1e9;
 
     for (var s = 0; s < 6; s++) {
       var t = cand[Math.floor(Math.random() * cand.length)];
@@ -775,6 +969,8 @@ function aiTurn(k) {
   }
 }
 
+/* ---------- END TURN ---------- */
+
 function endTurn() {
   if (over || phase !== "play") return;
 
@@ -789,7 +985,9 @@ function endTurn() {
   var order = [];
 
   for (var k = 0; k < countries.length; k++) {
-    if (k !== me) order.push(k);
+    if (k !== me) {
+      order.push(k);
+    }
   }
 
   order.sort(function () {
@@ -797,12 +995,20 @@ function endTurn() {
   });
 
   order.forEach(function (k2) {
-    if (countries[k2].alive) aiTurn(k2);
+    if (countries[k2].alive) {
+      aiTurn(k2);
+    }
   });
 
+  // Income: territory income + GDP income.
   countries.forEach(function (c) {
     if (c.alive) {
-      c.gold += Math.floor(c.cells * 0.25 + 8);
+      var gdpIncome = c.gdpKnown ? c.gdp * 2 : 0;
+
+      c.gold += Math.floor(
+        c.cells * 0.25 + 8 + gdpIncome
+      );
+
       c.army += Math.floor(c.cells * 0.08 + 2);
     }
   });
@@ -827,12 +1033,16 @@ function checkEnd() {
 
   if (!countries[me].alive) {
     over = true;
+
     stopAutoTurns();
     attacks = [];
+
     markDirty();
 
-    showOverlay("DEFEAT 💀",
-      countries[me].name + " was conquered on turn " + turn + ".");
+    showOverlay(
+      "DEFEAT 💀",
+      countries[me].name + " was conquered on turn " + turn + "."
+    );
 
     return;
   }
@@ -843,12 +1053,16 @@ function checkEnd() {
 
   if (alive === 1) {
     over = true;
+
     stopAutoTurns();
     attacks = [];
+
     markDirty();
 
-    showOverlay("VICTORY 🏆",
-      countries[me].name + " united all of Georgia on turn " + turn + "!");
+    showOverlay(
+      "VICTORY 🏆",
+      countries[me].name + " united all of Georgia on turn " + turn + "!"
+    );
   }
 }
 
@@ -858,7 +1072,7 @@ function showOverlay(title, text) {
   el("overlay").classList.remove("hidden");
 }
 
-/* ---------- თამაშის დაწყება ---------- */
+/* ---------- GAME START ---------- */
 
 function resetGame() {
   stopAutoTurns();
@@ -882,7 +1096,7 @@ function resetGame() {
   el("overlay").classList.add("hidden");
   el("tip").classList.add("hidden");
 
-  // END TURN ღილაკის დამალვა
+  // Hide END TURN button.
   el("btnEnd").style.display = "none";
 
   setMsg("Choose your country: click any region on the map");
@@ -901,11 +1115,14 @@ function startGame(k) {
   el("stats").classList.remove("hidden");
   el("btns").classList.remove("hidden");
 
-  // END TURN ღილაკი აღარ გამოიყენება
+  // END TURN button is not used.
   el("btnEnd").style.display = "none";
 
-  setMsg("You rule " + countries[me].name +
-    ". Turns happen automatically every 0.5 seconds!");
+  setMsg(
+    "You rule " + countries[me].name +
+    ". Turns happen automatically every " +
+    (AUTO_TURN_SPEED / 1000) + " seconds!"
+  );
 
   addLog("You are playing as " + countries[me].name);
 
@@ -913,11 +1130,10 @@ function startGame(k) {
   updateUI();
   render();
 
-  // ავტომატური სვლების დაწყება
   startAutoTurns();
 }
 
-/* ---------- ინტერფეისი ---------- */
+/* ---------- INTERFACE ---------- */
 
 function updateUI() {
   if (phase === "play" && me >= 0) {
@@ -925,12 +1141,15 @@ function updateUI() {
     var inAtk = 0;
 
     attacks.forEach(function (a) {
-      if (a.att === me) inAtk += Math.floor(a.pool);
+      if (a.att === me) {
+        inAtk += Math.floor(a.pool);
+      }
     });
 
     el("sTurn").textContent = turn;
     el("sGold").textContent = A.gold;
-    el("sArmy").textContent = A.army + (inAtk ? " (+" + inAtk + ")" : "");
+    el("sArmy").textContent =
+      A.army + (inAtk ? " (+" + inAtk + ")" : "");
     el("sCells").textContent = A.cells;
     el("sMoves").textContent = moves;
   }
@@ -938,7 +1157,9 @@ function updateUI() {
   var arr = [];
 
   countries.forEach(function (c, k) {
-    if (c.alive) arr.push({ c: c, k: k });
+    if (c.alive) {
+      arr.push({ c: c, k: k });
+    }
   });
 
   arr.sort(function (a, b) {
@@ -948,11 +1169,15 @@ function updateUI() {
   var html = "";
 
   arr.forEach(function (x) {
-    html += '<div class="row' + (x.k === me ? " me" : "") + '">' +
+    html +=
+      '<div class="row' + (x.k === me ? " me" : "") + '">' +
       '<i style="background:' + x.c.color + '"></i>' +
       "<span>" + x.c.name + "</span>" +
+      '<small style="color:#55d99a;font-size:10px;margin-left:5px;white-space:nowrap;">GDP: ' +
+      formatGDP(x.c) + "</small>" +
       "<b>" + x.c.cells + "</b>" +
-      "<em>⚔" + x.c.army + "</em></div>";
+      "<em>⚔" + x.c.army + "</em>" +
+      "</div>";
   });
 
   el("list").innerHTML = html;
@@ -966,7 +1191,7 @@ function updateUI() {
   el("log").innerHTML = lh;
 }
 
-/* ---------- ხატვა: ძირითადი ფენა ---------- */
+/* ---------- DRAW BASE MAP ---------- */
 
 function drawBase() {
   var g = bctx;
@@ -976,6 +1201,7 @@ function drawBase() {
 
   var attackable = (phase === "play" && !over);
   var attackableCountries = attackable ? adjacentCountriesTo(me) : {};
+
   var i, r, c;
 
   for (i = 0; i < land.length; i++) {
@@ -987,13 +1213,17 @@ function drawBase() {
     g.fillStyle = countries[owner[i]].color;
     g.fillRect(c * CELL, r * CELL, CELL, CELL);
 
-    if (attackable && owner[i] !== me && attackableCountries[owner[i]]) {
+    if (
+      attackable &&
+      owner[i] !== me &&
+      attackableCountries[owner[i]]
+    ) {
       g.fillStyle = "rgba(255,255,255,0.20)";
       g.fillRect(c * CELL, r * CELL, CELL, CELL);
     }
   }
 
-  // საზღვრები
+  // Borders.
   g.strokeStyle = "rgba(0,0,0,0.55)";
   g.lineWidth = 1.5;
   g.beginPath();
@@ -1004,12 +1234,20 @@ function drawBase() {
     r = Math.floor(i / COLS);
     c = i % COLS;
 
-    if (c < COLS - 1 && land[i + 1] && owner[i + 1] !== owner[i]) {
+    if (
+      c < COLS - 1 &&
+      land[i + 1] &&
+      owner[i + 1] !== owner[i]
+    ) {
       g.moveTo((c + 1) * CELL, r * CELL);
       g.lineTo((c + 1) * CELL, (r + 1) * CELL);
     }
 
-    if (r < ROWS - 1 && land[i + COLS] && owner[i + COLS] !== owner[i]) {
+    if (
+      r < ROWS - 1 &&
+      land[i + COLS] &&
+      owner[i + COLS] !== owner[i]
+    ) {
       g.moveTo(c * CELL, (r + 1) * CELL);
       g.lineTo((c + 1) * CELL, (r + 1) * CELL);
     }
@@ -1017,7 +1255,7 @@ function drawBase() {
 
   g.stroke();
 
-  // შენი ქვეყნის საზღვარი
+  // Your country's border.
   if (me >= 0) {
     g.strokeStyle = "rgba(255,255,255,0.95)";
     g.lineWidth = 2.5;
@@ -1029,18 +1267,22 @@ function drawBase() {
       r = Math.floor(i / COLS);
       c = i % COLS;
 
-      if (c < COLS - 1 && land[i + 1] &&
+      if (
+        c < COLS - 1 &&
+        land[i + 1] &&
         owner[i + 1] !== owner[i] &&
-        (owner[i] === me || owner[i + 1] === me)) {
-
+        (owner[i] === me || owner[i + 1] === me)
+      ) {
         g.moveTo((c + 1) * CELL, r * CELL);
         g.lineTo((c + 1) * CELL, (r + 1) * CELL);
       }
 
-      if (r < ROWS - 1 && land[i + COLS] &&
+      if (
+        r < ROWS - 1 &&
+        land[i + COLS] &&
         owner[i] !== owner[i + COLS] &&
-        (owner[i] === me || owner[i + COLS] === me)) {
-
+        (owner[i] === me || owner[i + COLS] === me)
+      ) {
         g.moveTo(c * CELL, (r + 1) * CELL);
         g.lineTo((c + 1) * CELL, (r + 1) * CELL);
       }
@@ -1049,7 +1291,7 @@ function drawBase() {
     g.stroke();
   }
 
-  // ზღვის სანაპირო
+  // Coastline.
   g.strokeStyle = "rgba(255,255,255,0.30)";
   g.lineWidth = 1;
   g.beginPath();
@@ -1083,7 +1325,7 @@ function drawBase() {
 
   g.stroke();
 
-  // ქვეყნების სახელები
+  // Country names.
   var sx = [], sy = [], sn = [];
 
   for (i = 0; i < land.length; i++) {
@@ -1106,7 +1348,10 @@ function drawBase() {
   countries.forEach(function (ct, k) {
     if (!ct.alive || !sn[k] || sn[k] < 6) return;
 
-    var fs = Math.max(9, Math.min(15, 6 + Math.sqrt(sn[k]) * 0.5));
+    var fs = Math.max(
+      9,
+      Math.min(15, 6 + Math.sqrt(sn[k]) * 0.5)
+    );
 
     g.font = "bold " + fs + "px Arial";
 
@@ -1121,7 +1366,7 @@ function drawBase() {
     g.fillText(ct.name, x, y);
   });
 
-  // დედაქალაქები
+  // Capitals.
   g.font = "bold 12px Arial";
 
   countries.forEach(function (ct) {
@@ -1142,16 +1387,19 @@ function drawBase() {
   });
 }
 
-/* ---------- ხატვა: ანიმაცია ---------- */
+/* ---------- DRAW ANIMATION ---------- */
 
 function drawArrow(sx, sy, ex, ey, color, w) {
-  var dx = ex - sx, dy = ey - sy;
+  var dx = ex - sx;
+  var dy = ey - sy;
   var len = Math.sqrt(dx * dx + dy * dy) || 1;
 
   dx /= len;
   dy /= len;
 
-  var px = -dy, py = dx, hs = 11;
+  var px = -dy;
+  var py = dx;
+  var hs = 11;
 
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
@@ -1166,8 +1414,14 @@ function drawArrow(sx, sy, ex, ey, color, w) {
 
   ctx.beginPath();
   ctx.moveTo(ex, ey);
-  ctx.lineTo(ex - dx * hs + px * hs * 0.55, ey - dy * hs + py * hs * 0.55);
-  ctx.lineTo(ex - dx * hs - px * hs * 0.55, ey - dy * hs - py * hs * 0.55);
+  ctx.lineTo(
+    ex - dx * hs + px * hs * 0.55,
+    ey - dy * hs + py * hs * 0.55
+  );
+  ctx.lineTo(
+    ex - dx * hs - px * hs * 0.55,
+    ey - dy * hs - py * hs * 0.55
+  );
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -1183,8 +1437,15 @@ function drawFlashes(now) {
     var r = Math.floor(f.i / COLS);
     var c = f.i % COLS;
 
-    ctx.fillStyle = "rgba(" + (f.c || "255,255,255") + "," + alpha + ")";
-    ctx.fillRect(c * CELL - 1, r * CELL - 1, CELL + 2, CELL + 2);
+    ctx.fillStyle =
+      "rgba(" + (f.c || "255,255,255") + "," + alpha + ")";
+
+    ctx.fillRect(
+      c * CELL - 1,
+      r * CELL - 1,
+      CELL + 2,
+      CELL + 2
+    );
   });
 }
 
@@ -1202,7 +1463,12 @@ function drawAttacks(now) {
         var s = CELL * 0.62;
         var off = (CELL - s) / 2;
 
-        ctx.fillRect(c * CELL + off, r * CELL + off, s, s);
+        ctx.fillRect(
+          c * CELL + off,
+          r * CELL + off,
+          s,
+          s
+        );
       } else {
         ctx.fillStyle = "rgba(255,255,255,0.22)";
         ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
@@ -1285,6 +1551,7 @@ function render() {
 
     ctx.lineWidth = 2 / mapZoom;
     ctx.strokeStyle = "#fff";
+
     ctx.strokeRect(
       hc * CELL + 1,
       hr * CELL + 1,
@@ -1296,7 +1563,7 @@ function render() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-/* ---------- ანიმაციის ციკლი ---------- */
+/* ---------- ANIMATION LOOP ---------- */
 
 function ensureAnim() {
   if (animOn) return;
@@ -1310,7 +1577,9 @@ function frame(ts) {
     lastTick = ts;
 
     for (var i = attacks.length - 1; i >= 0; i--) {
-      if (attacks[i]) stepAttack(attacks[i], 0);
+      if (attacks[i]) {
+        stepAttack(attacks[i], 0);
+      }
     }
 
     updateUI();
@@ -1332,7 +1601,7 @@ function frame(ts) {
   }
 }
 
-/* ---------- მაუსი ---------- */
+/* ---------- MOUSE ---------- */
 
 function cellFromEvent(e) {
   if (!land.length) return -1;
@@ -1345,7 +1614,10 @@ function cellFromEvent(e) {
   var c = Math.floor(x / CELL);
   var r = Math.floor(y / CELL);
 
-  if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return -1;
+  if (
+    c < 0 || r < 0 ||
+    c >= COLS || r >= ROWS
+  ) return -1;
 
   var i = r * COLS + c;
 
@@ -1362,15 +1634,20 @@ function showTip(e, i) {
 
   var C = countries[owner[i]];
 
-  var text = "<b>" + C.name + "</b><br>Cells: " +
-    C.cells + " · Army: " + C.army;
+  var text =
+    "<b>" + C.name + "</b><br>" +
+    "Cells: " + C.cells +
+    " · Army: " + C.army +
+    "<br>GDP: " + formatGDP(C);
 
   if (phase === "pick") {
     text += "<br>Click to play as " + C.name;
   } else if (owner[i] !== me) {
     text += "<br>Defence: " + Math.round(defStr(i));
 
-    if (isCap[i]) text += " (capital)";
+    if (isCap[i]) {
+      text += " (capital)";
+    }
   }
 
   tip.innerHTML = text;
@@ -1416,15 +1693,20 @@ cv.addEventListener("pointermove", function (e) {
   if (i !== hover) {
     hover = i;
 
-    if (!animOn) render();
+    if (!animOn) {
+      render();
+    }
   }
 });
 
 cv.addEventListener("pointerleave", function () {
   hover = -1;
+
   el("tip").classList.add("hidden");
 
-  if (!animOn) render();
+  if (!animOn) {
+    render();
+  }
 });
 
 cv.addEventListener("click", function (e) {
@@ -1455,6 +1737,7 @@ cv.addEventListener("click", function (e) {
   }
 
   var adjacentCountries = adjacentCountriesTo(me);
+
   if (!adjacentCountries[owner[i]]) {
     setMsg("You can only attack a country that borders your territory.");
     return;
@@ -1463,27 +1746,76 @@ cv.addEventListener("click", function (e) {
   playerAttack(i);
 });
 
-/* ---------- ღილაკები ---------- */
+/* ---------- RECRUITMENT ---------- */
+
+var recruitAmount = 10;
+var RECRUIT_STEP = 5;
+var MIN_RECRUIT_AMOUNT = 5;
+var MAX_RECRUIT_AMOUNT = 1000;
+var RECRUIT_COST_PER_TROOP = 2;
+
+function updateRecruitButton() {
+  var button = el("btnRecruit");
+
+  if (!button) return;
+
+  var cost = recruitAmount * RECRUIT_COST_PER_TROOP;
+
+  button.textContent =
+    "RECRUIT +" + recruitAmount +
+    " (" + cost.toLocaleString("en-US") + "💰)";
+
+  button.title =
+    "Hold SHIFT and use the mouse wheel over the map to change the amount.";
+}
+
+function changeRecruitAmount(change) {
+  recruitAmount = Math.max(
+    MIN_RECRUIT_AMOUNT,
+    Math.min(MAX_RECRUIT_AMOUNT, recruitAmount + change)
+  );
+
+  updateRecruitButton();
+
+  if (phase === "play" && me >= 0) {
+    setMsg(
+      "Recruit amount selected: " + recruitAmount +
+      " troops · Cost: " +
+      (recruitAmount * RECRUIT_COST_PER_TROOP) +
+      " gold."
+    );
+  }
+}
 
 function recruitTroops() {
   if (phase !== "play" || over || me < 0) return;
 
   var A = countries[me];
+  var cost = recruitAmount * RECRUIT_COST_PER_TROOP;
 
-  if (A.gold < 20) {
-    setMsg("Not enough gold (need 20).");
+  if (A.gold < cost) {
+    setMsg(
+      "Not enough gold! " + recruitAmount +
+      " troops cost " + cost + " gold."
+    );
+
     return;
   }
 
-  A.gold -= 20;
-  A.army += 10;
+  A.gold -= cost;
+  A.army += recruitAmount;
 
-  setMsg("Recruited 10 troops.");
+  setMsg(
+    "Recruited " + recruitAmount +
+    " troops for " + cost + " gold."
+  );
+
   updateUI();
 }
 
-// Mouse button and keyboard shortcut (1) use the same recruit function.
 el("btnRecruit").addEventListener("click", recruitTroops);
+
+updateRecruitButton();
 
 document.addEventListener("keydown", function (e) {
   var tag = e.target && e.target.tagName
@@ -1498,25 +1830,27 @@ document.addEventListener("keydown", function (e) {
     e.repeat
   ) return;
 
-  if (e.code === "Digit1" || e.code === "Numpad1" || e.key === "1") {
+  if (
+    e.code === "Digit1" ||
+    e.code === "Numpad1" ||
+    e.key === "1"
+  ) {
     e.preventDefault();
     recruitTroops();
   }
 });
 
-// END TURN ღილაკი აღარ გამოიყენება
+// END TURN button is not used.
 el("btnEnd").style.display = "none";
 
 el("btnRestart").addEventListener("click", resetGame);
 el("btnAgain").addEventListener("click", resetGame);
 
-
-
 /* ---------- LOBBY / MAIN MENU ---------- */
 
-/* Lobby is created here so you do not need to change your HTML. */
 (function createLobby() {
   var style = document.createElement("style");
+
   style.textContent = `
     #lobbyScreen {
       position: fixed;
@@ -1530,7 +1864,11 @@ el("btnAgain").addEventListener("click", resetGame);
         radial-gradient(ellipse at 50% 25%, rgba(43,112,174,.30), transparent 55%),
         linear-gradient(135deg, rgba(5,12,24,.98), rgba(11,32,55,.98));
     }
-    #lobbyScreen.hidden { display: none !important; }
+
+    #lobbyScreen.hidden {
+      display: none !important;
+    }
+
     #lobbyCard {
       width: min(520px, 100%);
       padding: 42px 30px;
@@ -1540,6 +1878,7 @@ el("btnAgain").addEventListener("click", resetGame);
       border-radius: 22px;
       box-shadow: 0 25px 80px rgba(0,0,0,.55);
     }
+
     #lobbyTitle {
       margin: 0;
       font-size: clamp(25px, 5vw, 38px);
@@ -1547,13 +1886,18 @@ el("btnAgain").addEventListener("click", resetGame);
       letter-spacing: 3px;
       line-height: 1.2;
     }
-    #lobbyTitle span { color: #ffd45c; }
+
+    #lobbyTitle span {
+      color: #ffd45c;
+    }
+
     #lobbySubtitle {
       margin: 12px 0 30px;
       color: #9fc4ea;
       font-size: 12px;
       letter-spacing: 3px;
     }
+
     .lobbyAction {
       display: block;
       width: 100%;
@@ -1571,36 +1915,68 @@ el("btnAgain").addEventListener("click", resetGame);
       box-shadow: 0 7px 18px rgba(0,0,0,.35);
       transition: transform .15s, filter .15s;
     }
-    .lobbyAction:hover { transform: translateY(-2px); filter: brightness(1.12); }
-    .lobbyAction.primary { background: linear-gradient(135deg,#43c466,#1f8a3d); }
+
+    .lobbyAction:hover {
+      transform: translateY(-2px);
+      filter: brightness(1.12);
+    }
+
+    .lobbyAction.primary {
+      background: linear-gradient(135deg,#43c466,#1f8a3d);
+    }
+
     #lobbySettings {
       margin-top: 22px;
       padding-top: 20px;
       border-top: 1px solid rgba(120,170,220,.2);
     }
-    #lobbySettings h2 { margin: 0 0 18px; font-size: 20px; letter-spacing: 2px; }
-    #lobbySettings label { display:block; margin: 12px 0; color:#9fc4ea; font-size:12px; letter-spacing:1px; }
-    #lobbySettings select {
-      display:block;
-      width:100%;
-      max-width:260px;
-      margin:9px auto 18px;
-      padding:11px;
-      color:#fff;
-      background:#16314f;
-      border:1px solid rgba(120,170,220,.4);
-      border-radius:8px;
+
+    #lobbySettings h2 {
+      margin: 0 0 18px;
+      font-size: 20px;
+      letter-spacing: 2px;
     }
-    #btnLobby { margin-left: 4px; }
+
+    #lobbySettings label {
+      display: block;
+      margin: 12px 0;
+      color: #9fc4ea;
+      font-size: 12px;
+      letter-spacing: 1px;
+    }
+
+    #lobbySettings select {
+      display: block;
+      width: 100%;
+      max-width: 260px;
+      margin: 9px auto 18px;
+      padding: 11px;
+      color: #fff;
+      background: #16314f;
+      border: 1px solid rgba(120,170,220,.4);
+      border-radius: 8px;
+    }
+
+    #btnLobby {
+      margin-left: 4px;
+    }
+
     @media(max-width:600px) {
-      #lobbyCard { padding:32px 18px; }
-      #lobbySubtitle { letter-spacing:1.5px; }
+      #lobbyCard {
+        padding: 32px 18px;
+      }
+
+      #lobbySubtitle {
+        letter-spacing: 1.5px;
+      }
     }
   `;
+
   document.head.appendChild(style);
 
   var screen = document.createElement("div");
   screen.id = "lobbyScreen";
+
   screen.innerHTML = `
     <div id="lobbyCard">
       <div id="lobbyMain">
@@ -1609,33 +1985,49 @@ el("btnAgain").addEventListener("click", resetGame);
         <button type="button" class="lobbyAction primary" id="btnPlay">PLAY</button>
         <button type="button" class="lobbyAction" id="btnSettings">SETTINGS</button>
       </div>
+
       <div id="lobbySettings" class="hidden">
         <h2>SETTINGS</h2>
+
         <label for="autoSpeed">AUTOMATIC TURN SPEED</label>
+
         <select id="autoSpeed">
           <option value="500">FAST — 0.5 seconds</option>
           <option value="1000">NORMAL — 1 second</option>
           <option value="2000">SLOW — 2 seconds</option>
         </select>
+
+        <label for="gameDifficulty">GAME DIFFICULTY</label>
+
+        <select id="gameDifficulty">
+          <option value="0.5">HARD — 0.5</option>
+          <option value="1.0" selected>NORMAL — 1.0</option>
+          <option value="2.0">EASY — 2.0</option>
+        </select>
+
         <button type="button" class="lobbyAction" id="btnSettingsBack">BACK</button>
       </div>
     </div>
   `;
+
   document.body.appendChild(screen);
 
   var lobbyButton = document.createElement("button");
+
   lobbyButton.type = "button";
   lobbyButton.id = "btnLobby";
   lobbyButton.className = "b gray";
   lobbyButton.textContent = "LOBBY";
+
   el("btns").appendChild(lobbyButton);
 
-  /* The game opens in the lobby. */
+  // The game opens in the lobby.
   screen.classList.remove("hidden");
 })();
 
 function openLobby() {
   stopAutoTurns();
+
   el("lobbyScreen").classList.remove("hidden");
   el("lobbyMain").classList.remove("hidden");
   el("lobbySettings").classList.add("hidden");
@@ -1643,11 +2035,16 @@ function openLobby() {
 
 function closeLobby() {
   el("lobbyScreen").classList.add("hidden");
+
   if (phase === "pick") {
     setMsg("Choose your country: click any region on the map");
   } else if (phase === "play" && me >= 0 && countries[me]) {
-    setMsg("You rule " + countries[me].name + ". Turns happen automatically.");
+    setMsg(
+      "You rule " + countries[me].name +
+      ". Turns happen automatically."
+    );
   }
+
   render();
 }
 
@@ -1664,18 +2061,223 @@ function hideLobbySettings() {
 el("btnPlay").addEventListener("click", closeLobby);
 el("btnSettings").addEventListener("click", showLobbySettings);
 el("btnSettingsBack").addEventListener("click", hideLobbySettings);
+
 el("btnLobby").addEventListener("click", function () {
   stopAutoTurns();
   resetGame();
   openLobby();
 });
+
 el("autoSpeed").addEventListener("change", function () {
   var speed = parseInt(this.value, 10);
+
   if (speed === 500 || speed === 1000 || speed === 2000) {
     AUTO_TURN_SPEED = speed;
+
+    if (phase === "play" && !over && !el("lobbyScreen").classList.contains("hidden")) {
+      stopAutoTurns();
+    } else if (phase === "play" && !over) {
+      startAutoTurns();
+    }
   }
 });
 
+// Difficulty setting.
+el("gameDifficulty").addEventListener("change", function () {
+  var difficulty = Number(this.value);
+
+  if (
+    difficulty === 0.5 ||
+    difficulty === 1.0 ||
+    difficulty === 2.0
+  ) {
+    GAME_DIFFICULTY = difficulty;
+  }
+});
+
+/* ---------- TUTORIAL WINDOW ---------- */
+
+(function createTutorial() {
+  var style = document.createElement("style");
+
+  style.textContent = `
+    #tutorialScreen {
+      position: fixed;
+      inset: 0;
+      z-index: 20000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(2, 8, 18, 0.94);
+      backdrop-filter: blur(8px);
+    }
+
+    #tutorialCard {
+      position: relative;
+      width: min(560px, 100%);
+      max-height: 90vh;
+      overflow-y: auto;
+      padding: 34px 28px;
+      color: #fff;
+      background: linear-gradient(145deg, #102b49, #071525);
+      border: 1px solid rgba(120, 180, 240, 0.4);
+      border-radius: 18px;
+      box-shadow: 0 20px 70px rgba(0,0,0,.65);
+    }
+
+    #tutorialClose {
+      position: absolute;
+      top: 12px;
+      right: 14px;
+      width: 38px;
+      height: 38px;
+      border: 0;
+      border-radius: 9px;
+      background: #d8323e;
+      color: white;
+      font-size: 25px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    #tutorialClose:hover {
+      background: #ff4653;
+    }
+
+    #tutorialTitle {
+      text-align: center;
+      font-size: clamp(23px, 5vw, 32px);
+      font-weight: 900;
+      letter-spacing: 2px;
+      margin: 8px 35px 8px;
+    }
+
+    #tutorialSubtitle {
+      text-align: center;
+      color: #ffd45c;
+      font-size: 13px;
+      font-weight: bold;
+      letter-spacing: 3px;
+      margin-bottom: 28px;
+    }
+
+    .tutorialSection {
+      margin: 18px 0;
+      padding: 15px;
+      background: rgba(255,255,255,.055);
+      border: 1px solid rgba(150,190,230,.13);
+      border-radius: 11px;
+    }
+
+    .tutorialSection h3 {
+      margin: 0 0 9px;
+      color: #ffd45c;
+      font-size: 16px;
+    }
+
+    .tutorialSection p {
+      margin: 0;
+      color: #d4e5f7;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+
+    .tutorialDifficulty {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    .tutorialDifficulty span {
+      flex: 1;
+      min-width: 100px;
+      padding: 10px 6px;
+      text-align: center;
+      background: rgba(255,255,255,.08);
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    #tutorialFooter {
+      margin-top: 24px;
+      text-align: center;
+      color: #ffd45c;
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 2px;
+    }
+
+    @media(max-width: 500px) {
+      #tutorialCard {
+        padding: 28px 16px;
+      }
+    }
+  `;
+
+  document.head.appendChild(style);
+
+  var screen = document.createElement("div");
+  screen.id = "tutorialScreen";
+
+  screen.innerHTML = `
+    <div id="tutorialCard">
+
+      <button id="tutorialClose" type="button" aria-label="Close tutorial">×</button>
+
+      <div id="tutorialTitle">🌍 AGE OF CONFLICT</div>
+      <div id="tutorialSubtitle">GEORGIA • HOW TO PLAY</div>
+
+      <div class="tutorialSection">
+        <h3>1. CHOOSE YOUR REGION</h3>
+        <p>
+          If you are playing this game for the first time,
+          we recommend choosing <b>Tbilisi</b> because it has
+          the highest GDP and generates more money.
+        </p>
+      </div>
+
+      <div class="tutorialSection">
+        <h3>2. CHOOSE YOUR DIFFICULTY</h3>
+        <p>
+          You can change how easy or difficult the game is
+          in the Settings menu.
+        </p>
+
+        <div class="tutorialDifficulty">
+          <span>0.5 — HARD</span>
+          <span>1.0 — NORMAL</span>
+          <span>2.0 — EASY</span>
+        </div>
+      </div>
+
+      <div class="tutorialSection">
+        <h3>3. ATTACK YOUR NEIGHBOURS</h3>
+        <p>
+          You can attack an enemy country through any of its
+          territories that shares a border with one of your
+          territories. You do not need to attack its capital first.
+        </p>
+      </div>
+
+      <div id="tutorialFooter">
+        GOOD LUCK, COMMANDER! ⚔️
+      </div>
+
+    </div>
+  `;
+
+  document.body.appendChild(screen);
+
+  document.getElementById("tutorialClose").addEventListener("click", function () {
+    screen.remove();
+  });
+})();
+
+/* ---------- START ---------- */
 
 setMsg("Loading the map of Georgia...");
 loadMap(0);
