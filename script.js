@@ -147,12 +147,6 @@ function canvasPoint(e) {
 cv.addEventListener("wheel", function (e) {
   e.preventDefault();
 
-  // Shift + mouse wheel changes recruitment amount.
-  if (e.shiftKey) {
-    changeRecruitAmount(e.deltaY < 0 ? RECRUIT_STEP : -RECRUIT_STEP);
-    return;
-  }
-
   // Normal mouse wheel zooms the map.
   var p = canvasPoint(e);
   var amount = e.deltaY < 0 ? 1.15 : 1 / 1.15;
@@ -504,7 +498,7 @@ function hasNeighbor(i, k) {
 }
 
 function adjacentCountriesTo(k) {
-  var result = {};
+    var result = {};
 
   for (var i = 0; i < land.length; i++) {
     if (!land[i] || owner[i] !== k) continue;
@@ -1004,8 +998,7 @@ function endTurn() {
   countries.forEach(function (c) {
     if (c.alive) {
       var gdpIncome = c.gdpKnown ? c.gdp * 2 : 0;
-
-      c.gold += Math.floor(
+                c.gold += Math.floor(
         c.cells * 0.25 + 8 + gdpIncome
       );
 
@@ -1189,6 +1182,8 @@ function updateUI() {
   });
 
   el("log").innerHTML = lh;
+
+  updateRecruitButton();
 }
 
 /* ---------- DRAW BASE MAP ---------- */
@@ -1502,8 +1497,7 @@ function drawAttacks(now) {
 
     var sx = ex - dx * 38;
     var sy = ey - dy * 38;
-
-    drawArrow(sx, sy, ex, ey, "rgba(0,0,0,0.85)", 6);
+        drawArrow(sx, sy, ex, ey, "rgba(0,0,0,0.85)", 6);
     drawArrow(sx, sy, ex, ey, "#ffffff", 3);
 
     var lx = sx - dx * 18 - dy * 12;
@@ -1746,68 +1740,127 @@ cv.addEventListener("click", function (e) {
   playerAttack(i);
 });
 
-/* ---------- RECRUITMENT ---------- */
+/* ---------- PERCENTAGE-BASED RECRUITMENT ---------- */
 
-var recruitAmount = 10;
-var RECRUIT_STEP = 5;
-var MIN_RECRUIT_AMOUNT = 5;
-var MAX_RECRUIT_AMOUNT = 1000;
+var recruitPercent = 50;
 var RECRUIT_COST_PER_TROOP = 2;
+
+function getRecruitPlan() {
+  if (me < 0 || !countries[me]) {
+    return { budget: 0, troops: 0, cost: 0 };
+  }
+
+  var gold = Math.max(0, countries[me].gold);
+  var budget = Math.floor(gold * recruitPercent / 100);
+  var troops = Math.floor(budget / RECRUIT_COST_PER_TROOP);
+  var cost = troops * RECRUIT_COST_PER_TROOP;
+
+  return { budget: budget, troops: troops, cost: cost };
+}
 
 function updateRecruitButton() {
   var button = el("btnRecruit");
+  var preview = el("recruitPreview");
 
   if (!button) return;
 
-  var cost = recruitAmount * RECRUIT_COST_PER_TROOP;
+  var plan = getRecruitPlan();
 
   button.textContent =
-    "RECRUIT +" + recruitAmount +
-    " (" + cost.toLocaleString("en-US") + "💰)";
+    "RECRUIT " + recruitPercent + "% (+" + fmt(plan.troops) + ")";
 
   button.title =
-    "Hold SHIFT and use the mouse wheel over the map to change the amount.";
+    "Spend " + fmt(plan.cost) +
+    " gold to recruit " + fmt(plan.troops) + " troops.";
+
+  button.disabled =
+    phase !== "play" || over || me < 0 || plan.troops < 1;
+
+  if (preview) {
+    preview.textContent =
+      recruitPercent + "% of gold · Spend " +
+      fmt(plan.cost) + " 💰 · Get " +
+      fmt(plan.troops) + " troops";
+  }
 }
 
-function changeRecruitAmount(change) {
-  recruitAmount = Math.max(
-    MIN_RECRUIT_AMOUNT,
-    Math.min(MAX_RECRUIT_AMOUNT, recruitAmount + change)
-  );
+function setupRecruitPercentControl() {
+  if (el("recruitPercent")) return;
+
+  var button = el("btnRecruit");
+  if (!button || !button.parentNode) return;
+
+  var select = document.createElement("select");
+  select.id = "recruitPercent";
+  select.setAttribute("aria-label", "Gold percentage to spend on recruitment");
+
+  [10, 25, 50, 75, 100].forEach(function (percent) {
+    var option = document.createElement("option");
+    option.value = percent;
+    option.textContent = percent + "%";
+    if (percent === recruitPercent) option.selected = true;
+    select.appendChild(option);
+  });
+
+  select.style.padding = "9px";
+  select.style.margin = "5px";
+  select.style.borderRadius = "7px";
+  select.style.border = "1px solid #6688aa";
+  select.style.background = "#16314f";
+  select.style.color = "#fff";
+  select.style.fontWeight = "bold";
+  select.style.cursor = "pointer";
+
+  var preview = document.createElement("span");
+  preview.id = "recruitPreview";
+  preview.style.display = "inline-block";
+  preview.style.margin = "5px";
+  preview.style.color = "#ffd45c";
+  preview.style.fontSize = "12px";
+  preview.style.fontWeight = "bold";
+
+  button.parentNode.insertBefore(select, button);
+  button.parentNode.insertBefore(preview, button.nextSibling);
+
+  select.addEventListener("change", function () {
+    var value = Number(this.value);
+
+    if ([10, 25, 50, 75, 100].indexOf(value) === -1) return;
+
+    recruitPercent = value;
+    updateRecruitButton();
+
+    if (phase === "play" && me >= 0) {
+      var plan = getRecruitPlan();
+      setMsg(
+        "Recruitment set to " + recruitPercent +
+        "%. You will spend " + fmt(plan.cost) +
+        " gold and receive " + fmt(plan.troops) + " troops."
+      );
+    }
+  });
 
   updateRecruitButton();
-
-  if (phase === "play" && me >= 0) {
-    setMsg(
-      "Recruit amount selected: " + recruitAmount +
-      " troops · Cost: " +
-      (recruitAmount * RECRUIT_COST_PER_TROOP) +
-      " gold."
-    );
-  }
 }
 
 function recruitTroops() {
   if (phase !== "play" || over || me < 0) return;
 
   var A = countries[me];
-  var cost = recruitAmount * RECRUIT_COST_PER_TROOP;
+  var plan = getRecruitPlan();
 
-  if (A.gold < cost) {
-    setMsg(
-      "Not enough gold! " + recruitAmount +
-      " troops cost " + cost + " gold."
-    );
-
+  if (plan.troops < 1 || plan.cost < RECRUIT_COST_PER_TROOP) {
+    setMsg("Not enough gold to recruit troops with the selected percentage.");
     return;
   }
 
-  A.gold -= cost;
-  A.army += recruitAmount;
+  A.gold -= plan.cost;
+  A.army += plan.troops;
 
   setMsg(
-    "Recruited " + recruitAmount +
-    " troops for " + cost + " gold."
+    "Recruited " + fmt(plan.troops) +
+    " troops using " + recruitPercent +
+    "% of your gold. Spent " + fmt(plan.cost) + " gold."
   );
 
   updateUI();
@@ -1815,6 +1868,7 @@ function recruitTroops() {
 
 el("btnRecruit").addEventListener("click", recruitTroops);
 
+setupRecruitPercentControl();
 updateRecruitButton();
 
 document.addEventListener("keydown", function (e) {
@@ -1942,7 +1996,7 @@ el("btnAgain").addEventListener("click", resetGame);
       margin: 12px 0;
       color: #9fc4ea;
       font-size: 12px;
-      letter-spacing: 1px;
+            letter-spacing: 1px;
     }
 
     #lobbySettings select {
@@ -2281,3 +2335,631 @@ el("gameDifficulty").addEventListener("change", function () {
 
 setMsg("Loading the map of Georgia...");
 loadMap(0);
+
+
+/* =========================================================
+   SPECTATOR MODE
+   Added without removing the original Georgia game features.
+   ========================================================= */
+
+var spectatorMode = false;
+var spectatorSelectedCountry = 0;
+var spectatorAttackHistory = [];
+var spectatorOriginalEndTurn = endTurn;
+var spectatorOriginalCheckEnd = checkEnd;
+var spectatorOriginalUpdateUI = updateUI;
+var spectatorOriginalResetGame = resetGame;
+var spectatorOriginalAiAttack = aiAttack;
+
+function spectatorCountryName(index) {
+  return countries[index] ? countries[index].name : "Unknown";
+}
+
+function spectatorRecordAttack(attacker, defender, result, targetIndex) {
+  var attackerName = spectatorCountryName(attacker);
+  var defenderName = spectatorCountryName(defender);
+  var success = !!(result && result.win);
+  var targetText = "";
+
+  if (typeof targetIndex === "number" && targetIndex >= 0) {
+    targetText = " · Region cell " + targetIndex;
+  }
+
+  var entry = {
+    turn: turn,
+    attacker: attackerName,
+    defender: defenderName,
+    success: success,
+    text: "Turn " + turn + ": " + attackerName +
+      (success ? " captured territory from " : " attacked ") +
+      defenderName + targetText
+  };
+
+  spectatorAttackHistory.unshift(entry);
+
+  if (spectatorAttackHistory.length > 100) {
+    spectatorAttackHistory.length = 100;
+  }
+
+  renderSpectatorHistory();
+}
+
+function spectatorGetAmount() {
+  var input = el("spectatorAmount");
+  var amount = input ? Math.floor(Number(input.value)) : 0;
+
+  if (!Number.isFinite(amount) || amount < 0) return 0;
+  return Math.min(1000000000, amount);
+}
+
+function spectatorGetSelected() {
+  var index = Number(spectatorSelectedCountry);
+  if (!Number.isInteger(index) || !countries[index]) return null;
+  return countries[index];
+}
+
+function renderSpectatorCountry() {
+  var country = spectatorGetSelected();
+  if (!country) return;
+
+  var name = el("spectatorCountryName");
+  var gold = el("spectatorGold");
+  var army = el("spectatorArmy");
+  var cells = el("spectatorCells");
+  var status = el("spectatorStatus");
+
+  if (name) {
+    name.textContent = country.name;
+    name.style.color = country.color;
+  }
+
+  if (gold) gold.textContent = fmt(country.gold);
+  if (army) army.textContent = fmt(country.army);
+  if (cells) cells.textContent = fmt(country.cells);
+
+  if (status) {
+    status.textContent = country.alive ? "ACTIVE" : "ELIMINATED";
+    status.style.color = country.alive ? "#68e5a2" : "#ff7777";
+  }
+
+  var select = el("spectatorCountry");
+  if (select && Number(select.value) !== spectatorSelectedCountry) {
+    select.value = String(spectatorSelectedCountry);
+  }
+}
+
+function renderSpectatorHistory() {
+  var box = el("spectatorHistory");
+  if (!box) return;
+
+  if (!spectatorAttackHistory.length) {
+    box.innerHTML = '<div class="spectator-empty">No attacks yet.</div>';
+    return;
+  }
+
+  box.innerHTML = spectatorAttackHistory.slice(0, 30).map(function (item) {
+    return '<div class="spectator-history-item ' +
+      (item.success ? "success" : "failed") + '">' +
+      '<span class="spectator-history-turn">T' + item.turn + '</span>' +
+      '<span>' + item.attacker + '</span>' +
+      '<span class="spectator-history-arrow">➜</span>' +
+      '<span>' + item.defender + '</span>' +
+      '<small>' + (item.success ? "CAPTURE" : "ATTACK") + '</small>' +
+      '</div>';
+  }).join("");
+}
+
+function refreshSpectatorCountryOptions() {
+  var select = el("spectatorCountry");
+  if (!select) return;
+
+  var previous = spectatorSelectedCountry;
+
+  select.innerHTML = countries.map(function (country, index) {
+    return '<option value="' + index + '">' +
+      country.name + (country.alive ? "" : " (ELIMINATED)") +
+      '</option>';
+  }).join("");
+
+  if (countries[previous]) {
+    spectatorSelectedCountry = previous;
+  } else {
+    spectatorSelectedCountry = 0;
+  }
+
+  select.value = String(spectatorSelectedCountry);
+  renderSpectatorCountry();
+}
+
+function spectatorChangeResource(resource, operation) {
+  if (!spectatorMode) return;
+
+  var country = spectatorGetSelected();
+  if (!country) return;
+
+  var amount = spectatorGetAmount();
+  var current = Number(country[resource]) || 0;
+
+  if (operation === "add") {
+    country[resource] = Math.min(1000000000, current + amount);
+  } else if (operation === "subtract") {
+    country[resource] = Math.max(0, current - amount);
+  } else if (operation === "set") {
+    country[resource] = amount;
+  }
+
+  country[resource] = Math.floor(country[resource]);
+
+  renderSpectatorCountry();
+  spectatorOriginalUpdateUI();
+  render();
+
+  setMsg(
+    "Spectator: " + country.name + " " + resource +
+        " set to " + fmt(country[resource]) + "."
+  );
+}
+
+function createSpectatorPanel() {
+  if (el("spectatorPanel")) return;
+
+  var style = document.createElement("style");
+  style.textContent = `
+    #btnSpectator {
+      background: linear-gradient(135deg,#8a65d6,#54369a);
+      border: 1px solid #b69bff;
+    }
+
+    #spectatorPanel {
+      position: fixed;
+      z-index: 9000;
+      top: 14px;
+      right: 14px;
+      width: min(340px, calc(100vw - 28px));
+      max-height: calc(100vh - 28px);
+      overflow-y: auto;
+      padding: 15px;
+      color: #eef4ff;
+      background: rgba(8,19,35,.97);
+      border: 1px solid rgba(165,139,255,.65);
+      border-radius: 14px;
+      box-shadow: 0 12px 40px rgba(0,0,0,.5);
+      font-family: Arial, sans-serif;
+      display: none;
+    }
+
+    #spectatorPanel.active { display: block; }
+
+    #spectatorPanel h2 {
+      margin: 0 0 5px;
+      font-size: 17px;
+      letter-spacing: 1px;
+      color: #c5b4ff;
+    }
+
+    #spectatorPanel .spectator-subtitle {
+      color: #9eb1ce;
+      font-size: 11px;
+      margin-bottom: 12px;
+    }
+
+    #spectatorPanel label {
+      display: block;
+      margin: 10px 0 5px;
+      color: #a9bfdf;
+      font-size: 11px;
+      font-weight: bold;
+      letter-spacing: .6px;
+    }
+
+    #spectatorPanel select,
+    #spectatorPanel input {
+      width: 100%;
+      min-width: 0;
+      padding: 9px;
+      color: white;
+      background: #172d49;
+      border: 1px solid #476487;
+      border-radius: 7px;
+      box-sizing: border-box;
+    }
+
+    #spectatorPanel .spectator-stats {
+      display: grid;
+      grid-template-columns: repeat(3,1fr);
+      gap: 6px;
+      margin: 11px 0;
+    }
+
+    #spectatorPanel .spectator-stat {
+      padding: 8px 5px;
+      background: rgba(255,255,255,.06);
+      border-radius: 7px;
+      text-align: center;
+    }
+
+    #spectatorPanel .spectator-stat small {
+      display: block;
+      color: #9eb1ce;
+      font-size: 10px;
+      margin-bottom: 4px;
+    }
+
+    #spectatorPanel .spectator-stat b {
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+
+    #spectatorPanel .spectator-actions {
+      display: grid;
+      grid-template-columns: repeat(3,1fr);
+      gap: 5px;
+      margin-top: 7px;
+    }
+
+    #spectatorPanel button {
+      border: 1px solid rgba(255,255,255,.16);
+      border-radius: 7px;
+      padding: 8px 4px;
+      color: white;
+      background: #28476b;
+      font-size: 10px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    #spectatorPanel button:hover { filter: brightness(1.2); }
+    #spectatorPanel .gold-action { background: #806222; }
+    #spectatorPanel .army-action { background: #28644e; }
+    #spectatorPanel .spectator-danger { background: #713d49; }
+
+    #spectatorPanel .spectator-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 15px;
+      padding-top: 11px;
+      border-top: 1px solid rgba(255,255,255,.12);
+    }
+
+    #spectatorPanel .spectator-heading h3 {
+      margin: 0;
+      font-size: 12px;
+      letter-spacing: 1px;
+    }
+
+    #spectatorPanel #spectatorHistory {
+      margin-top: 8px;
+      max-height: 190px;
+      overflow-y: auto;
+    }
+
+    .spectator-history-item {
+      display: grid;
+      grid-template-columns: 28px 1fr 18px 1fr auto;
+      align-items: center;
+      gap: 4px;
+      padding: 7px 5px;
+      margin-bottom: 4px;
+      background: rgba(255,255,255,.055);
+      border-radius: 6px;
+      font-size: 10px;
+    }
+
+    .spectator-history-item.success { border-left: 3px solid #57d99a; }
+    .spectator-history-item.failed { border-left: 3px solid #e4a04f; }
+    .spectator-history-turn { color: #9eb1ce; }
+    .spectator-history-arrow { text-align: center; color: #ffd45c; }
+    .spectator-history-item small { color: #b8c7dc; font-size: 8px; }
+    .spectator-empty { color: #8da0ba; font-size: 11px; padding: 8px 2px; }
+
+    #spectatorClose {
+      background: #563b69 !important;
+      padding: 5px 9px !important;
+    }
+
+    body.spectator-mode #stats,
+    body.spectator-mode #btns {
+      display: none !important;
+    }
+
+    @media(max-width:650px) {
+      #spectatorPanel {
+        top: auto;
+        bottom: 8px;
+        right: 8px;
+        width: min(310px, calc(100vw - 16px));
+        max-height: 58vh;
+        padding: 11px;
+      }
+    }
+  `;
+  document.head.appendChild(style);
+
+  var panel = document.createElement("section");
+  panel.id = "spectatorPanel";
+  panel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <h2>👁 SPECTATOR MODE</h2>
+      <button id="spectatorClose" type="button">HIDE</button>
+    </div>
+    <div class="spectator-subtitle">Watch Georgia and manage every region.</div>
+
+    <label for="spectatorCountry">SELECT REGION / COUNTRY</label>
+    <select id="spectatorCountry"></select>
+
+    <div style="display:flex;justify-content:space-between;gap:8px;font-size:10px;margin-top:8px">
+      <b id="spectatorCountryName">Country</b>
+      <b id="spectatorStatus">ACTIVE</b>
+    </div>
+
+    <div class="spectator-stats">
+      <div class="spectator-stat"><small>GOLD</small><b id="spectatorGold">0</b></div>
+      <div class="spectator-stat"><small>ARMY</small><b id="spectatorArmy">0</b></div>
+      <div class="spectator-stat"><small>CELLS</small><b id="spectatorCells">0</b></div>
+    </div>
+
+    <label for="spectatorAmount">AMOUNT</label>
+    <input id="spectatorAmount" type="number" min="0" step="1" value="100">
+
+    <label>GOLD CONTROL</label>
+    <div class="spectator-actions">
+      <button class="gold-action" id="spectatorGoldAdd" type="button">+ GOLD</button>
+      <button class="gold-action" id="spectatorGoldSub" type="button">− GOLD</button>
+      <button class="gold-action" id="spectatorGoldSet" type="button">SET GOLD</button>
+    </div>
+
+    <label>ARMY CONTROL</label>
+    <div class="spectator-actions">
+      <button class="army-action" id="spectatorArmyAdd" type="button">+ ARMY</button>
+      <button class="army-action" id="spectatorArmySub" type="button">− ARMY</button>
+      <button class="army-action" id="spectatorArmySet" type="button">SET ARMY</button>
+    </div>
+
+    <div class="spectator-heading">
+      <h3>⚔ ATTACK HISTORY</h3>
+      <button id="spectatorClearHistory" class="spectator-danger" type="button">CLEAR</button>
+    </div>
+    <div id="spectatorHistory"></div>
+  `;
+  document.body.appendChild(panel);
+
+  el("spectatorCountry").addEventListener("change", function () {
+    spectatorSelectedCountry = Number(this.value);
+    renderSpectatorCountry();
+  });
+
+  el("spectatorGoldAdd").addEventListener("click", function () {
+    spectatorChangeResource("gold", "add");
+  });
+  el("spectatorGoldSub").addEventListener("click", function () {
+    spectatorChangeResource("gold", "subtract");
+  });
+  el("spectatorGoldSet").addEventListener("click", function () {
+    spectatorChangeResource("gold", "set");
+  });
+  el("spectatorArmyAdd").addEventListener("click", function () {
+    spectatorChangeResource("army", "add");
+  });
+  el("spectatorArmySub").addEventListener("click", function () {
+    spectatorChangeResource("army", "subtract");
+  });
+  el("spectatorArmySet").addEventListener("click", function () {
+    spectatorChangeResource("army", "set");
+  });
+
+  el("spectatorClearHistory").addEventListener("click", function () {
+    spectatorAttackHistory = [];
+    renderSpectatorHistory();
+  });
+
+  el("spectatorClose").addEventListener("click", function () {
+    panel.classList.remove("active");
+  });
+}
+
+function startSpectatorMode() {
+  if (!geoData) {
+    setMsg("The map is still loading. Please wait.");
+    return;
+  }
+
+  spectatorMode = true;
+  spectatorAttackHistory = [];
+
+  // Reset to a fresh map, then let every AI country play.
+  spectatorOriginalResetGame();
+
+  if (!countries.length) {
+    spectatorMode = false;
+    return;
+  }
+
+  me = countries.findIndex(function (country) {
+    return country.alive;
+  });
+
+  if (me < 0) me = 0;
+
+  phase = "play";
+  turn = 1;
+  moves = 0;
+  over = false;
+  spectatorSelectedCountry = me;
+
+  el("stats").classList.remove("hidden");
+  el("btns").classList.remove("hidden");
+  el("overlay").classList.add("hidden");
+  el("btnEnd").style.display = "none";
+
+  document.body.classList.add("spectator-mode");
+
+  createSpectatorPanel();
+  refreshSpectatorCountryOptions();
+  renderSpectatorHistory();
+
+  el("spectatorPanel").classList.add("active");
+
+  setMsg("👁 Spectator Mode: all regions are controlled by AI.");
+
+  markDirty();
+  updateUI();
+  render();
+  startAutoTurns();
+}
+
+// Add Spectator Mode to the existing main lobby.
+(function installSpectatorButton() {
+  var main = el("lobbyMain");
+  if (!main || el("btnSpectator")) return;
+
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "lobbyAction";
+  button.id = "btnSpectator";
+  button.textContent = "👁 SPECTATOR MODE";
+
+  var settingsButton = el("btnSettings");
+  if (settingsButton) {
+    main.insertBefore(button, settingsButton);
+  } else {
+    main.appendChild(button);
+  }
+
+  button.addEventListener("click", function () {
+    el("lobbyScreen").classList.add("hidden");
+    startSpectatorMode();
+  });
+})();
+
+// While spectating, clicking any land selects its country instead of attacking.
+cv.addEventListener("click", function (e) {
+  if (!spectatorMode || phase !== "play") return;
+
+  if (suppressClick) {
+    suppressClick = false;
+    e.stopImmediatePropagation();
+    return;
+  }
+
+  var index = cellFromEvent(e);
+  if (index < 0) return;
+
+  spectatorSelectedCountry = owner[index];
+
+  var select = el("spectatorCountry");
+  if (select) select.value = String(spectatorSelectedCountry);
+
+  renderSpectatorCountry();
+
+  setMsg(
+    "Spectating " + spectatorCountryName(spectatorSelectedCountry) +
+    ". Use the panel to manage its gold and army."
+  );
+
+  e.stopImmediatePropagation();
+}, true);
+
+// Record every AI attack attempt, including unsuccessful attacks.
+aiAttack = function (attacker, target, commit) {
+  var defender = owner[target];
+  var result = spectatorOriginalAiAttack(attacker, target, commit);
+
+  if (spectatorMode && defender !== attacker) {
+    spectatorRecordAttack(attacker, defender, result, target);
+  }
+
+  return result;
+};
+
+// Do not end the spectator session when any single region is eliminated.
+checkEnd = function () {
+  if (spectatorMode) return;
+  return spectatorOriginalCheckEnd();
+};
+
+// All regions are AI-controlled during spectator turns.
+endTurn = function () {
+  if (!spectatorMode) {
+    return spectatorOriginalEndTurn();
+  }
+
+  if (over || phase !== "play") return;
+
+  finishAttacksNow();
+
+  var order = [];
+  for (var k = 0; k < countries.length; k++) {
+    if (countries[k].alive) order.push(k);
+  }
+
+  order.sort(function () {
+    return Math.random() - 0.5;
+  });
+
+  order.forEach(function (countryIndex) {
+    if (countries[countryIndex] && countries[countryIndex].alive) {
+      aiTurn(countryIndex);
+    }
+  });
+
+  countries.forEach(function (country) {
+    if (!country.alive) return;
+
+    var gdpIncome = country.gdpKnown ? country.gdp * 2 : 0;
+
+    country.gold += Math.floor(
+      country.cells * 0.25 + 8 + gdpIncome
+    );
+
+    country.army += Math.floor(country.cells * 0.08 + 2);
+  });
+
+  turn++;
+
+  setMsg("👁 Spectator Mode · Turn " + turn + " · All countries are playing.");
+
+  refreshSpectatorCountryOptions();
+  renderSpectatorHistory();
+  updateUI();
+  markDirty();
+  render();
+  ensureAnim();
+};
+
+// Keep the spectator panel updated when normal game UI refreshes.
+updateUI = function () {
+  spectatorOriginalUpdateUI();
+
+  if (spectatorMode) {
+    renderSpectatorCountry();
+    renderSpectatorHistory();
+  }
+};
+
+// Leaving the game through LOBBY exits spectator mode normally.
+resetGame = function () {
+  spectatorMode = false;
+  spectatorAttackHistory = [];
+  document.body.classList.remove("spectator-mode");
+
+  var panel = el("spectatorPanel");
+  if (panel) panel.classList.remove("active");
+
+  return spectatorOriginalResetGame();
+};
+
+// Re-open the spectator panel with a keyboard shortcut: V.
+document.addEventListener("keydown", function (e) {
+  if (!spectatorMode || e.repeat) return;
+
+  if (
+    e.key.toLowerCase() === "v" &&
+    !/input|textarea|select/i.test(
+      e.target && e.target.tagName ? e.target.tagName : ""
+    )
+  ) {
+    var panel = el("spectatorPanel");
+    if (panel) panel.classList.toggle("active");
+  }
+});
