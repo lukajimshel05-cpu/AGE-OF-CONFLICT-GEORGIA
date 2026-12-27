@@ -1,3 +1,4 @@
+
 window.onerror = function (msg, src, line) {
   var m = document.getElementById("lobbyMsg");
   if (m) m.textContent = "⚠ JS error: " + msg + " (line " + line + ")";
@@ -2738,6 +2739,9 @@ el("edReset").addEventListener("click", resetEditor);
 el("edClose").addEventListener("click", closeEditor);
 
 el("btnMenu").addEventListener("click", function () {
+  if (typeof window.MW_CLEAR_COUNTRY_SELECTION === "function") {
+    window.MW_CLEAR_COUNTRY_SELECTION();
+  }
   lobbyOpen = true;
   el("lobby").classList.remove("hidden");
   el("mainMenu").style.display = "flex";
@@ -12706,10 +12710,739 @@ async function loadForestData() {
       ? "RELIEF VISION: ON"
       : "RELIEF VISION: OFF";
 
-    reliefButton.classList.toggle("on", reliefOn);
 
     dirty = true;
   });
 
   console.log("Modern Wars Relief Vision added.");
+})();
+/* =====================================================
+   LIVE FLAG ADVANCE v3
+   MANY NATIONAL FLAGS + BOTH SIDES IN BATTLE
+   1 flag ≈ 500 soldiers
+   ===================================================== */
+
+(function () {
+  if (window.MW_FLAG_ADVANCE_INSTALLED) return;
+
+  if (
+    typeof mwGetFlagImage !== "function" ||
+    typeof mwFlagCodeForCountry !== "function" ||
+    typeof render !== "function" ||
+    typeof startWar !== "function" ||
+    typeof resetToSetup !== "function" ||
+    typeof simTick !== "function"
+  ) {
+    console.error("Flag Advance: required systems not found.");
+    return;
+  }
+
+  window.MW_FLAG_ADVANCE_INSTALLED = true;
+
+  // ---------- SETTINGS ----------
+
+  var SOLDIERS_PER_FLAG = 0.5;
+  var MAX_FLAGS_PER_COUNTRY = 100;
+  var REBUILD_EVERY_TICKS = 3;
+
+  var FLAG_SIZE = 1.45;
+
+  var countryFlags = [];
+  var lastRebuildTick = -999;
+  var rebuildPending = false;
+  var popEvents = [];
+
+  // ---------- COUNTRY BORDER COLLECTION ----------
+
+  function collectCountryBorders() {
+    var borders = [];
+
+    for (var k = 0; k < countries.length; k++) {
+      borders[k] = [];
+    }
+
+    for (var n = 0; n < landList.length; n++) {
+      var i = landList[n];
+      var k = owner[i];
+
+      if (k < 0 || k >= countries.length) continue;
+
+      var r = (i / COLS) | 0;
+      var c = i - r * COLS;
+
+      var edge =
+        (r === 0 || !land[i - COLS] || owner[i - COLS] !== k) ||
+        (r === ROWS - 1 || !land[i + COLS] || owner[i + COLS] !== k) ||
+        (c === 0 || !land[i - 1] || owner[i - 1] !== k) ||
+        (c === COLS - 1 || !land[i + 1] || owner[i + 1] !== k);
+
+      if (edge) {
+        borders[k].push(i);
+      }
+    }
+
+    return borders;
+  }
+
+  // ---------- SPREAD FLAGS EVENLY ----------
+
+  function spreadPick(arr, amount) {
+    if (!arr || !arr.length || amount <= 0) return [];
+
+    amount = Math.min(amount, arr.length);
+
+    if (arr.length <= amount) {
+      return arr.slice();
+    }
+
+    var out = [];
+    var step = arr.length / amount;
+
+    for (var i = 0; i < amount; i++) {
+      var index = Math.floor((i + 0.5) * step);
+      out.push(arr[Math.min(arr.length - 1, index)]);
+    }
+
+    return out;
+  }
+
+  // ---------- BUILD FLAGS FOR ONE COUNTRY ----------
+
+ function rebuildCountryFlags(k, border) {
+  var country = countries[k];
+
+  if (
+    !country ||
+    country.alive === false ||
+    Number(country.side) <= 0 ||
+    !border ||
+    !border.length
+  ) {
+    countryFlags[k] = [];
+    return;
+  }
+
+  var armyNow;
+
+  if (phase === "setup") {
+    armyNow = Number(country.troops0);
+  } else {
+    armyNow = Number(country.army);
+
+    if (!isFinite(armyNow)) {
+      armyNow = Number(country.troops0) || 0;
+    }
+  }
+
+  if (!isFinite(armyNow) || armyNow <= 0) {
+    countryFlags[k] = [];
+    return;
+  }
+
+  // MUCH MORE FLAGS DURING WAR
+  var inWar = phase === "war";
+
+  var soldiersPerFlag = inWar ? 0.1 : 0.5;
+  var maxFlags = inWar ? 250 : 100;
+
+  var wantedFlags = Math.ceil(
+    armyNow / soldiersPerFlag
+  );
+
+  wantedFlags = Math.max(
+    1,
+    Math.min(maxFlags, wantedFlags)
+  );
+
+  var spaceLimit = Math.max(
+    1,
+    Math.floor(border.length * (inWar ? 0.9 : 0.5))
+  );
+
+  wantedFlags = Math.min(
+    wantedFlags,
+    spaceLimit
+  );
+
+  var picked = spreadPick(border, wantedFlags);
+
+  countryFlags[k] = picked.map(function (cell) {
+    var row = (cell / COLS) | 0;
+    var col = cell - row * COLS;
+
+    return {
+      cell: cell,
+      x: (col + 0.5) * CELL,
+      y: (row + 0.5) * CELL
+    };
+  });
+}
+  // ---------- REBUILD ALL COUNTRIES ----------
+
+  function rebuildAllFlags() {
+    var borders = collectCountryBorders();
+
+    countryFlags = new Array(countries.length);
+
+    for (var k = 0; k < countries.length; k++) {
+      rebuildCountryFlags(k, borders[k]);
+    }
+
+    lastRebuildTick = tickCount;
+    rebuildPending = false;
+  }
+
+  // ---------- WRAP START WAR ----------
+
+  var oldStartWarForFlags3 = startWar;
+
+  startWar = function () {
+    var result = oldStartWarForFlags3.apply(this, arguments);
+
+    rebuildAllFlags();
+
+    return result;
+  };
+
+  // ---------- WRAP RESET ----------
+
+  var oldResetForFlags3 = resetToSetup;
+
+  resetToSetup = function () {
+    var result = oldResetForFlags3.apply(this, arguments);
+
+    countryFlags = [];
+    popEvents = [];
+
+    lastRebuildTick = -999;
+    rebuildPending = false;
+
+    return result;
+  };
+
+  // ---------- TERRITORY CAPTURE EFFECT ----------
+
+  if (typeof conquerSim === "function") {
+    var oldConquerForFlags3 = conquerSim;
+
+    conquerSim = function (k, t) {
+      var result = oldConquerForFlags3.apply(this, arguments);
+
+      var row = (t / COLS) | 0;
+      var col = t - row * COLS;
+
+      popEvents.push({
+        x: (col + 0.5) * CELL,
+        y: (row + 0.5) * CELL,
+        t: performance.now()
+      });
+
+      if (popEvents.length > 300) {
+        popEvents.shift();
+      }
+
+      // Update both countries' flags after territory changes.
+      rebuildPending = true;
+
+      return result;
+    };
+  }
+
+  // ---------- UPDATE FLAGS DURING WAR ----------
+
+  var oldSimTickForFlags3 = simTick;
+
+  simTick = function () {
+    var result = oldSimTickForFlags3.apply(this, arguments);
+
+    if (
+      phase === "war" &&
+      tickCount - lastRebuildTick >= REBUILD_EVERY_TICKS
+    ) {
+      rebuildPending = true;
+    }
+
+    return result;
+  };
+
+  // ---------- DRAW ONE FLAG ----------
+
+  function drawCountryFlag(x, y, img) {
+    if (
+      !img ||
+      !img.complete ||
+      !img.naturalWidth
+    ) return;
+
+    var w = CELL * FLAG_SIZE;
+    var h = w * (
+      img.naturalHeight / img.naturalWidth
+    );
+
+    ctx.save();
+
+    ctx.shadowColor = "rgba(0,0,0,0.9)";
+    ctx.shadowBlur = 2 / Math.max(0.5, view.z);
+
+    ctx.drawImage(
+      img,
+      x - w / 2,
+      y - h - CELL * 0.08,
+      w,
+      h
+    );
+
+    ctx.restore();
+  }
+
+  // ---------- DRAW ALL NATIONAL FLAGS ----------
+
+  function drawFlagAdvance() {
+    if (!countryFlags.length) return;
+
+    ctx.save();
+
+    ctx.setTransform(
+      view.z, 0, 0, view.z,
+      view.x, view.y
+    );
+
+    // Draw only flags around the visible screen area.
+    var left = -Infinity;
+    var right = Infinity;
+    var top = -Infinity;
+    var bottom = Infinity;
+
+    if (typeof cv !== "undefined") {
+      left = -view.x / view.z - CELL * 2;
+      top = -view.y / view.z - CELL * 2;
+
+      right = (cv.width - view.x) / view.z + CELL * 2;
+      bottom = (cv.height - view.y) / view.z + CELL * 2;
+    }
+
+    // Every active country gets its own flags.
+    // This includes BOTH opposing countries in battle.
+
+    for (var k = 0; k < countryFlags.length; k++) {
+      var arr = countryFlags[k];
+
+      if (!arr || !arr.length) continue;
+
+      var country = countries[k];
+
+      if (!country || country.alive === false) continue;
+
+      var code = mwFlagCodeForCountry(country);
+
+      if (!code) continue;
+
+      var img = mwGetFlagImage(code);
+
+      if (!img || !img.complete || !img.naturalWidth) continue;
+
+      for (var i = 0; i < arr.length; i++) {
+        var flag = arr[i];
+
+        if (
+          flag.x < left ||
+          flag.x > right ||
+          flag.y < top ||
+          flag.y > bottom
+        ) continue;
+
+        drawCountryFlag(
+          flag.x,
+          flag.y,
+          img
+        );
+      }
+    }
+
+    // ---------- CAPTURE ANIMATION ----------
+
+    var now = performance.now();
+
+    popEvents = popEvents.filter(function (p) {
+      return now - p.t < 500;
+    });
+
+    popEvents.forEach(function (p) {
+      var age = now - p.t;
+      var progress = age / 500;
+
+      ctx.beginPath();
+
+      ctx.arc(
+        p.x,
+        p.y,
+        CELL * (0.3 + progress * 1.1),
+        0,
+        Math.PI * 2
+      );
+
+      ctx.strokeStyle =
+        "rgba(255,255,255," +
+        (0.8 * (1 - progress)) +
+        ")";
+
+      ctx.lineWidth =
+        1.4 / Math.max(0.5, view.z);
+
+      ctx.stroke();
+    });
+
+    ctx.restore();
+  }
+
+  // ---------- WRAP RENDER ----------
+
+  var oldRenderForFlags3 = render;
+
+  render = function () {
+    var result = oldRenderForFlags3.apply(this, arguments);
+
+    // Refresh flag positions after territory changes
+    // and after army numbers change.
+    if (rebuildPending) {
+      rebuildAllFlags();
+    }
+
+    if (phase === "war" || phase === "over") {
+      drawFlagAdvance();
+    }
+
+    return result;
+  };
+
+  // ---------- READY ----------
+
+  console.log(
+    "LIVE FLAG ADVANCE v3 ENABLED. " +
+    "More flags, both countries visible, " +
+    "1 flag per approximately 500 soldiers."
+  );
+
+})();
+/* =====================================================
+   MODERN WARS — SHIFT DRAG MULTI-COUNTRY ASSIGNMENT
+   FIXED:
+   1. SHIFT-drag does not pan or zoom the map.
+   2. Every country inside the rectangle is assigned
+      to the currently selected SIDE A/B/C/D/NEUTRAL.
+   3. Uses setSide() so sideArr, country.side and colors
+      stay synchronized for the war simulation.
+   ===================================================== */
+
+(function () {
+  if (window.MW_RECT_SELECT_INSTALLED) return;
+
+  var mapCanvas = document.getElementById("map");
+  var mapBoxElement = document.getElementById("mapBox");
+
+  if (!mapCanvas || !mapBoxElement) {
+    console.error("Country selection: map elements missing.");
+    return;
+  }
+
+  if (
+    typeof countries === "undefined" ||
+    typeof owner === "undefined" ||
+    typeof land === "undefined" ||
+    typeof landList === "undefined" ||
+    typeof view === "undefined" ||
+    typeof setSide !== "function" ||
+    typeof render !== "function"
+  ) {
+    console.error("Country selection: required map variables are unavailable.");
+    return;
+  }
+
+  window.MW_RECT_SELECT_INSTALLED = true;
+
+  var selecting = false;
+  var dragged = false;
+  var startX = 0;
+  var startY = 0;
+  var currentX = 0;
+  var currentY = 0;
+
+  var selectedPath = new Path2D();
+  var selectedCountryIds = [];
+  var selectedCount = 0;
+
+  // The rectangle is fixed to the screen, not attached to map movement.
+  var marquee = document.createElement("div");
+  marquee.id = "mwCountryMarquee";
+
+  Object.assign(marquee.style, {
+    position: "fixed",
+    display: "none",
+    pointerEvents: "none",
+    boxSizing: "border-box",
+    border: "2px solid rgba(35,155,255,0.98)",
+    background: "rgba(35,130,255,0.18)",
+    zIndex: "99999"
+  });
+
+  document.body.appendChild(marquee);
+
+  function stopEvent(e) {
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+
+    if (e.stopImmediatePropagation) {
+      e.stopImmediatePropagation();
+    }
+  }
+
+  // Read the game's actual selected tool.
+  // setTool() updates this variable whenever A/B/C/D/NEUTRAL is clicked.
+  function getSelectedSide() {
+    var side = Number(tool);
+
+    if (side >= 0 && side <= 4 && side === Math.floor(side)) {
+      return side;
+    }
+
+    return null; // e.g. EDIT tool is selected
+  }
+
+  function updateMarquee(x, y) {
+    currentX = x;
+    currentY = y;
+
+    marquee.style.left = Math.min(startX, currentX) + "px";
+    marquee.style.top = Math.min(startY, currentY) + "px";
+    marquee.style.width = Math.abs(currentX - startX) + "px";
+    marquee.style.height = Math.abs(currentY - startY) + "px";
+  }
+
+  function clearSelection() {
+    selectedPath = new Path2D();
+    selectedCountryIds = [];
+    selectedCount = 0;
+    window.MW_SELECTED_COUNTRY_IDS = [];
+
+    render();
+
+    if (typeof setMsg === "function") {
+      setMsg("Country selection cleared.");
+    }
+  }
+
+  window.MW_CLEAR_COUNTRY_SELECTION = clearSelection;
+
+  function finishSelection() {
+    var rect = mapCanvas.getBoundingClientRect();
+
+    if (!rect.width || !rect.height || !view.z) return;
+
+    function screenToWorld(x, y) {
+      var canvasX = (x - rect.left) * mapCanvas.width / rect.width;
+      var canvasY = (y - rect.top) * mapCanvas.height / rect.height;
+
+      return {
+        x: (canvasX - view.x) / view.z,
+        y: (canvasY - view.y) / view.z
+      };
+    }
+
+    var a = screenToWorld(
+      Math.min(startX, currentX),
+      Math.min(startY, currentY)
+    );
+
+    var b = screenToWorld(
+      Math.max(startX, currentX),
+      Math.max(startY, currentY)
+    );
+
+    var minCol = Math.max(0, Math.floor(Math.min(a.x, b.x) / CELL));
+    var maxCol = Math.min(COLS - 1, Math.floor(Math.max(a.x, b.x) / CELL));
+    var minRow = Math.max(0, Math.floor(Math.min(a.y, b.y) / CELL));
+    var maxRow = Math.min(ROWS - 1, Math.floor(Math.max(a.y, b.y) / CELL));
+
+    // Find all countries touched by the selection rectangle.
+    var found = new Uint8Array(countries.length);
+
+    for (var row = minRow; row <= maxRow; row++) {
+      for (var col = minCol; col <= maxCol; col++) {
+        var cell = row * COLS + col;
+        if (!land[cell]) continue;
+
+        var countryIndex = owner[cell];
+
+        if (countryIndex >= 0 && countryIndex < countries.length) {
+          found[countryIndex] = 1;
+        }
+      }
+    }
+
+    selectedCountryIds = [];
+
+    for (var k = 0; k < found.length; k++) {
+      if (found[k]) selectedCountryIds.push(k);
+    }
+
+    selectedCount = selectedCountryIds.length;
+    window.MW_SELECTED_COUNTRY_IDS = selectedCountryIds.slice();
+
+    // Assign every selected country using the game's real setSide() function.
+    // This updates BOTH countries[k].side and sideArr[k].
+    var selectedSide = getSelectedSide();
+    var assignedCount = 0;
+
+    if (selectedSide !== null && selectedCount > 0) {
+      selectedCountryIds.forEach(function (countryIndex) {
+        if (!countries[countryIndex]) return;
+
+        setSide(countryIndex, selectedSide);
+        assignedCount++;
+      });
+
+      if (typeof updateSideUI === "function") {
+        updateSideUI();
+      }
+    }
+
+    // Highlight the complete countries, not only the rectangle area.
+    selectedPath = new Path2D();
+
+    for (var n = 0; n < landList.length; n++) {
+      var cellIndex = landList[n];
+      var ownerIndex = owner[cellIndex];
+
+      if (ownerIndex < 0 || !found[ownerIndex]) continue;
+
+      var cellRow = (cellIndex / COLS) | 0;
+      var cellCol = cellIndex - cellRow * COLS;
+
+      selectedPath.rect(
+        cellCol * CELL,
+        cellRow * CELL,
+        CELL,
+        CELL
+      );
+    }
+
+    render();
+
+    if (typeof setMsg === "function") {
+      if (selectedSide === null) {
+        setMsg(
+          selectedCount +
+          " COUNTRIES SELECTED. Choose SIDE A, B, C or D first."
+        );
+      } else {
+        var sideName = selectedSide === 0
+          ? "NEUTRAL"
+          : "SIDE " + String.fromCharCode(64 + selectedSide);
+
+        setMsg(
+          assignedCount +
+          " COUNTRIES ASSIGNED TO " +
+          sideName +
+          ". PRESS ESC TO CLEAR THE HIGHLIGHT."
+        );
+      }
+    }
+
+    console.log(
+      "Shift selection:",
+      selectedCountryIds,
+      "assigned side:",
+      selectedSide
+    );
+  }
+
+  // CAPTURE PHASE: intercept SHIFT+left pointer before map pan handlers.
+  window.addEventListener("pointerdown", function (e) {
+    if (e.target !== mapCanvas) return;
+    if (!e.shiftKey || e.button !== 0) return;
+
+    stopEvent(e);
+
+    selecting = true;
+    dragged = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    currentX = startX;
+    currentY = startY;
+
+    marquee.style.display = "block";
+    updateMarquee(currentX, currentY);
+  }, true);
+
+  // While selecting, block all map pointer handlers so the map cannot move.
+  window.addEventListener("pointermove", function (e) {
+    if (!selecting) return;
+
+    stopEvent(e);
+
+    if (
+      Math.abs(e.clientX - startX) > 4 ||
+      Math.abs(e.clientY - startY) > 4
+    ) {
+      dragged = true;
+    }
+
+    updateMarquee(e.clientX, e.clientY);
+  }, true);
+
+  window.addEventListener("pointerup", function (e) {
+    if (!selecting) return;
+
+    stopEvent(e);
+    updateMarquee(e.clientX, e.clientY);
+
+    selecting = false;
+    marquee.style.display = "none";
+
+    if (dragged) {
+      finishSelection();
+    }
+  }, true);
+
+  window.addEventListener("pointercancel", function (e) {
+    if (!selecting) return;
+
+    stopEvent(e);
+    selecting = false;
+    marquee.style.display = "none";
+  }, true);
+
+  // ESC clears only the highlight; assigned sides remain unchanged.
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && selectedCount > 0) {
+      clearSelection();
+    }
+  });
+
+  // Draw selection highlight after the normal game render.
+  var originalRenderForCountrySelection = render;
+
+  render = function () {
+    var result = originalRenderForCountrySelection.apply(this, arguments);
+
+    if (selectedCount > 0) {
+      ctx.save();
+
+      ctx.setTransform(
+        view.z, 0, 0, view.z,
+        view.x, view.y
+      );
+
+      ctx.fillStyle = "rgba(30,145,255,0.27)";
+      ctx.fill(selectedPath);
+
+      ctx.restore();
+    }
+
+    return result;
+  };
+
+  console.log(
+    "Modern Wars: SHIFT-drag selection, map lock and side assignment enabled."
+  );
 })();
