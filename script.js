@@ -14,7 +14,7 @@ var _stub = {
    გარჩევადობა: DL = უჯრის ზომა გრადუსებში
    0.5 = ძველი (მსუბუქი), 0.25 = ორჯერ უფრო დეტალური
    ===================================================== */
-var DL = 0.25;
+var DL = 0.20;
 var K = 0.5 / DL;          // გარჩევადობის კოეფიციენტი (1 = ძველი)
 var KK = K * K;            // ფართობის კოეფიციენტი
 var COLS = Math.round(360 / DL), ROWS = Math.round(142 / DL), LON0 = -180, LAT1 = 84;
@@ -364,6 +364,7 @@ function colorFor(k, s) {
 }
 
 function setSide(k, s) {
+  targetsDirty = true;
   countries[k].side = s;
   sideArr[k] = s;
   countries[k].color = colorFor(k, s);
@@ -1037,6 +1038,8 @@ function render() {
 
 /* ---------- სიმულაცია: ხმელეთი ---------- */
 
+var targetsDirty = true;
+
 function rebuildTargets() {
   var k, n, i, r, c, d, s, o, oj, so;
   for (k = 0; k < tg.length; k++) { tg[k].length = 0; tsrc[k].length = 0; }
@@ -1086,6 +1089,7 @@ function rebuildTargets() {
     }
     allyCount[k] = cntA;
   }
+  targetsDirty = false;
 }
 
 // რამდენი მოკავშირე უტევს იმავე მტერს ერთდროულად
@@ -1115,6 +1119,7 @@ function conquerSim(k, t) {
   var dk = owner[t], A = countries[k], D = countries[dk];
   var r = (t / COLS) | 0, c = t - r * COLS;
   owner[t] = k;
+  targetsDirty = true;
   A.cells++; D.cells--;
   A.sx += c; A.sy += r;
   D.sx -= c; D.sy -= r;
@@ -1758,7 +1763,7 @@ function aidStep() {
 function simTick() {
   tickCount++;
   bfsBudget = K > 1 ? 1 : 3;
-  rebuildTargets();
+  if (targetsDirty) rebuildTargets();
   rebuildCoast();
 
   var total = 0, k;
@@ -2272,6 +2277,7 @@ function resetToSetup() {
 }
 
 function startWar() {
+  targetsDirty = true;
   var cnt = [0, 0, 0, 0, 0], active = 0, s;
   countries.forEach(function (c) { if (c.side > 0) cnt[c.side]++; });
   for (s = 1; s <= NSIDES; s++) {
