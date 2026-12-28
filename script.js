@@ -1,4 +1,3 @@
-
 window.onerror = function (msg, src, line) {
   var m = document.getElementById("lobbyMsg");
   if (m) m.textContent = "⚠ JS error: " + msg + " (line " + line + ")";
@@ -13445,4 +13444,135 @@ async function loadForestData() {
   console.log(
     "Modern Wars: SHIFT-drag selection, map lock and side assignment enabled."
   );
+})();
+
+
+/* =====================================================
+   MODERN WARS — Q / E KEYBOARD ZOOM + FIRST-ENTRY TUTORIAL
+   Q = Zoom Out | E = Zoom In
+   Original game code and existing features are preserved.
+   ===================================================== */
+(function () {
+  "use strict";
+
+  var MW_ZOOM_KEY_STEP = 1.25;
+  var MW_TUTORIAL_SEEN_KEY = "mw_qe_zoom_tutorial_seen_v1";
+  var MW_TUTORIAL_ID = "mwQEZoomTutorial";
+
+  function mwIsTypingTarget(target) {
+    if (!target) return false;
+    var tag = (target.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" ||
+      target.isContentEditable === true;
+  }
+
+  function mwKeyboardZoom(direction) {
+    if (!cv || !view || !landList || !landList.length) return;
+    var factor = direction === "in" ? MW_ZOOM_KEY_STEP : 1 / MW_ZOOM_KEY_STEP;
+    zoomAt(cv.width / 2, cv.height / 2, factor);
+  }
+
+  window.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (mwIsTypingTarget(e.target)) return;
+    if (lobbyOpen || !rawEl("lobby") || !rawEl("lobby").classList.contains("hidden")) return;
+
+    var key = String(e.key || "").toLowerCase();
+    if (key !== "q" && key !== "e") return;
+
+    e.preventDefault();
+    if (e.repeat) return;
+    mwKeyboardZoom(key === "e" ? "in" : "out");
+  }, true);
+
+  function mwCreateZoomTutorial() {
+    if (rawEl(MW_TUTORIAL_ID)) return rawEl(MW_TUTORIAL_ID);
+
+    var style = document.createElement("style");
+    style.id = "mwQEZoomTutorialStyles";
+    style.textContent =
+      "#" + MW_TUTORIAL_ID + "{position:fixed;inset:0;z-index:99999;display:none;" +
+      "align-items:center;justify-content:center;padding:18px;box-sizing:border-box;" +
+      "background:rgba(2,8,15,.78);backdrop-filter:blur(5px)}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-card{width:min(440px,94vw);box-sizing:border-box;" +
+      "padding:25px;border:1px solid rgba(75,220,150,.48);border-radius:18px;" +
+      "background:linear-gradient(145deg,#102b29,#071522);color:#effff6;" +
+      "font-family:Arial,sans-serif;text-align:center;box-shadow:0 20px 70px #0009}" +
+      "#" + MW_TUTORIAL_ID + " h2{margin:0 0 8px;color:#68f0a5;font-size:23px;letter-spacing:2px}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-sub{margin:0 0 20px;color:#b5cfc4;font-size:12px;letter-spacing:1px}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-keys{display:flex;gap:12px;justify-content:center;margin:18px 0}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-key{flex:1;padding:15px 10px;border:1px solid #ffffff25;" +
+      "border-radius:12px;background:#ffffff0b}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-key b{display:block;font-size:32px;color:#fff;margin-bottom:5px}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-key span{font-size:12px;color:#b8d9c8;font-weight:700}" +
+      "#" + MW_TUTORIAL_ID + " .mw-qe-note{font-size:12px;color:#a9c3b6;line-height:1.5;margin:14px 0 20px}" +
+      "#" + MW_TUTORIAL_ID + " button{width:100%;padding:13px;border:0;border-radius:10px;" +
+      "background:linear-gradient(135deg,#22c875,#087b4c);color:#fff;font-weight:900;" +
+      "letter-spacing:1.5px;cursor:pointer}";
+
+    document.head.appendChild(style);
+
+    var overlay = document.createElement("div");
+    overlay.id = MW_TUTORIAL_ID;
+    overlay.innerHTML =
+      '<div class="mw-qe-card" role="dialog" aria-modal="true" aria-labelledby="mwQETitle">' +
+        '<h2 id="mwQETitle">QUICK ZOOM TUTORIAL</h2>' +
+        '<div class="mw-qe-sub">KEYBOARD CONTROLS</div>' +
+        '<div class="mw-qe-keys">' +
+          '<div class="mw-qe-key"><b>Q</b><span>ZOOM OUT</span></div>' +
+          '<div class="mw-qe-key"><b>E</b><span>ZOOM IN</span></div>' +
+        '</div>' +
+        '<div class="mw-qe-note">Use these keys while playing to zoom the map. ' +
+        'You can also use the mouse wheel or the + / − map buttons.</div>' +
+        '<button type="button" id="mwQETutorialStart">GOT IT — START PLAYING</button>' +
+      '</div>';
+
+    document.body.appendChild(overlay);
+
+    function closeTutorial() {
+      overlay.style.display = "none";
+      try { localStorage.setItem(MW_TUTORIAL_SEEN_KEY, "1"); } catch (err) {}
+    }
+
+    overlay.querySelector("#mwQETutorialStart").addEventListener("click", closeTutorial);
+    overlay.addEventListener("click", function (e) {
+      if (e.target === overlay) closeTutorial();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && overlay.style.display === "flex") closeTutorial();
+    });
+
+    return overlay;
+  }
+
+  function mwShowZoomTutorialOnce() {
+    var seen = false;
+    try { seen = localStorage.getItem(MW_TUTORIAL_SEEN_KEY) === "1"; } catch (err) {}
+    if (seen) return;
+
+    var overlay = mwCreateZoomTutorial();
+    if (overlay) overlay.style.display = "flex";
+  }
+
+  // Show the tutorial after the selected map is opened and the game screen appears.
+  if (typeof mwEnterSelectedScenario === "function") {
+    var mwOriginalEnterSelectedScenarioForZoomTutorial = mwEnterSelectedScenario;
+    mwEnterSelectedScenario = function () {
+      var result = mwOriginalEnterSelectedScenarioForZoomTutorial.apply(this, arguments);
+      window.setTimeout(mwShowZoomTutorialOnce, 250);
+      return result;
+    };
+  }
+
+  // Also support any direct entry path that opens the game through the original Play button.
+  var mwPlayButton = rawEl("btnPlay");
+  if (mwPlayButton) {
+    mwPlayButton.addEventListener("click", function () {
+      window.setTimeout(function () {
+        if (!lobbyOpen) mwShowZoomTutorialOnce();
+      }, 500);
+    });
+  }
+
+  console.log("Modern Wars: Q = Zoom Out, E = Zoom In. First-entry zoom tutorial enabled.");
 })();
